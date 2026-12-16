@@ -7,7 +7,7 @@ set -euo pipefail
 python3 -m venv .venv_mac
 source .venv_mac/bin/activate
 pip install --upgrade pip
-pip install docling google-genai tiktoken openpyxl python-docx pillow python-dotenv customtkinter pyinstaller
+pip install docling google-genai tiktoken openpyxl python-docx pillow python-dotenv customtkinter pyinstaller onnxruntime
 
 pyinstaller --noconfirm --clean \
   --onedir --windowed \
@@ -19,6 +19,7 @@ pyinstaller --noconfirm --clean \
   --collect-all docling_ibm_models \
   --collect-all docling_parse \
   --collect-all rapidocr \
+  --collect-all onnxruntime \
   --collect-all tiktoken \
   --collect-all latex2mathml \
   --collect-all pylatexenc \

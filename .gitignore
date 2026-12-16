@@ -2,10 +2,12 @@
 .venv_mac/
 build/
 dist/
+dist_new/
 __pycache__/
 *.pyc
 .env
 test_out/
+test_out_lowram/
 verified_md/
 dmg_staging/
 *.dmg

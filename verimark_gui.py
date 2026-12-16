@@ -114,7 +114,11 @@ class VeriMarkApp(ctk.CTk):
         self.mode_var = ctk.StringVar(value="Dual-Engine (Docling + Gemini)")
         ctk.CTkSegmentedButton(
             cfg_frame,
-            values=["Dual-Engine (Docling + Gemini)", "Offline Local AI (Docling Only)"],
+            values=[
+                "Dual-Engine (Docling + Gemini)",
+                "Offline Local AI (Docling)",
+                "Low-RAM Offline (Fast CPU)",
+            ],
             variable=self.mode_var,
             command=self._on_mode_change,
         ).grid(row=0, column=1, columnspan=2, padx=(4, 14), pady=(12, 6), sticky="w")
@@ -149,7 +153,7 @@ class VeriMarkApp(ctk.CTk):
         self.model_var = ctk.StringVar(value="gemini-2.5-pro")
         ctk.CTkOptionMenu(
             opts_row,
-            values=["gemini-2.5-pro", "gemini-2.5-flash"],
+            values=["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.8-flash"],
             variable=self.model_var,
             width=165,
         ).pack(side="left", padx=(0, 18))
@@ -282,12 +286,14 @@ class VeriMarkApp(ctk.CTk):
             messagebox.showerror("Not Found", f"Input path does not exist:\n{target}")
             return
 
-        local_only = "Offline" in self.mode_var.get()
+        mode = self.mode_var.get()
+        low_ram = "Low-RAM" in mode
+        local_only = ("Offline" in mode) or low_ram
         api_key = self.api_key_var.get().strip()
         if not local_only and not api_key:
             messagebox.showwarning(
                 "API Key Required",
-                "Enter your GEMINI_API_KEY or switch to 'Offline Local AI (Docling Only)'.",
+                "Enter your GEMINI_API_KEY or switch to an Offline mode.",
             )
             return
 
@@ -304,6 +310,7 @@ class VeriMarkApp(ctk.CTk):
                 api_key,
                 self.model_var.get(),
                 local_only,
+                low_ram,
                 self.strict_var.get(),
                 self.report_var.get(),
             ),
@@ -318,6 +325,7 @@ class VeriMarkApp(ctk.CTk):
         api_key: str,
         model_name: str,
         local_only: bool,
+        low_ram: bool,
         strict_verify: bool,
         save_report: bool,
     ) -> None:
@@ -325,10 +333,13 @@ class VeriMarkApp(ctk.CTk):
         from verimark import build_docling_converter, process_file
 
         try:
-            if self._converter is None:
+            if not low_ram and self._converter is None:
                 self._set_status("Loading Docling AI layout & table models...")
                 self._log("Initializing Docling models (first run downloads models once)...")
                 self._converter = build_docling_converter()
+            elif low_ram:
+                self._set_status("Running Low-RAM Offline engine (PyPDFium2 + RapidOCR ONNX)...")
+                self._log("Using Low-RAM Offline mode (skips Docling/PyTorch)...")
 
             if target.is_file():
                 files = [target]
@@ -361,6 +372,7 @@ class VeriMarkApp(ctk.CTk):
                         model_name=model_name,
                         local_only=local_only,
                         strict_verify=strict_verify,
+                        low_ram=low_ram,
                     )
                     reports.append(report)
                     last_md_path = Path(report["output"])

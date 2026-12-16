@@ -13,9 +13,6 @@ from typing import Any
 import openpyxl
 import tiktoken
 from dotenv import load_dotenv
-from docling.datamodel.base_models import InputFormat
-from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
-from docling.document_converter import DocumentConverter, PdfFormatOption
 from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
@@ -48,8 +45,12 @@ def extract_numbers(text: str) -> Counter:
     return Counter(normalized)
 
 
-def build_docling_converter() -> DocumentConverter:
-    """Configures Docling with high-accuracy table structure recognition."""
+def build_docling_converter():
+    """Configures Docling with high-accuracy table structure recognition (lazy-imported)."""
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
+    from docling.document_converter import DocumentConverter, PdfFormatOption
+
     pdf_options = PdfPipelineOptions()
     pdf_options.do_ocr = True
     pdf_options.do_table_structure = True
@@ -60,6 +61,111 @@ def build_docling_converter() -> DocumentConverter:
             InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options)
         }
     )
+
+
+_LOW_RAM_OCR = None
+
+
+def _get_low_ram_ocr():
+    global _LOW_RAM_OCR
+    if _LOW_RAM_OCR is None:
+        from rapidocr import RapidOCR
+        _LOW_RAM_OCR = RapidOCR()
+    return _LOW_RAM_OCR
+
+
+def extract_low_ram(input_path: Path) -> tuple[str, dict[str, Any]]:
+    """
+    Ultra-lightweight offline extraction for weak/low-RAM PCs (skips Docling/TableFormer).
+    Uses RapidOCR for images/scanned PDFs, pypdfium2 for digital PDFs, and pure Python for Office/CSV.
+    """
+    ext = input_path.suffix.lower()
+    meta: dict[str, Any] = {"engine": "low_ram_fast"}
+
+    if ext in CSV_EXTS:
+        return csv_to_markdown(input_path), meta
+
+    if ext in PLAIN_TEXT_EXTS:
+        return input_path.read_text(encoding="utf-8-sig", errors="replace"), meta
+
+    if ext == ".xlsx":
+        return xlsx_fallback_to_markdown(input_path), meta
+
+    if ext == ".docx":
+        import docx
+
+        doc = docx.Document(str(input_path))
+        parts: list[str] = []
+        for p in doc.paragraphs:
+            if p.text.strip():
+                parts.append(p.text.strip())
+        for table in doc.tables:
+            rows = [[c.text.replace("\n", " ").strip() for c in row.cells] for row in table.rows]
+            if rows:
+                cols = max(len(r) for r in rows)
+                padded = [r + [""] * (cols - len(r)) for r in rows]
+                parts.append(
+                    "| " + " | ".join(padded[0]) + " |\n"
+                    + "| " + " | ".join(["---"] * cols) + " |\n"
+                    + "\n".join("| " + " | ".join(r) + " |" for r in padded[1:])
+                )
+        return "\n\n".join(parts), meta
+
+    if ext == ".pptx":
+        from pptx import Presentation
+
+        prs = Presentation(str(input_path))
+        slides_md: list[str] = []
+        for idx, slide in enumerate(prs.slides, 1):
+            lines = [f"## Slide {idx}"]
+            for shape in slide.shapes:
+                if shape.has_text_frame and shape.text_frame.text.strip():
+                    lines.append(shape.text_frame.text.strip())
+            slides_md.append("\n\n".join(lines))
+        return "\n\n".join(slides_md), meta
+
+    if ext in IMAGE_EXTS:
+        import numpy as np
+
+        png_bytes, img_meta = preprocess_image(input_path)
+        meta.update(img_meta)
+        meta["png_bytes"] = png_bytes
+        ocr = _get_low_ram_ocr()
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+            tmp.write(png_bytes)
+            tmp_path = Path(tmp.name)
+        try:
+            with Image.open(tmp_path) as im:
+                arr = np.array(im)
+            res = ocr(arr)
+            texts = list(res.txts) if getattr(res, "txts", None) else []
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        return ("\n".join(texts) if texts else "[No text detected by RapidOCR]"), meta
+
+    if ext in PDF_EXTS:
+        import numpy as np
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(str(input_path))
+        pages_md: list[str] = []
+        ocr = None
+        for idx, page in enumerate(pdf, 1):
+            textpage = page.get_textpage()
+            text = textpage.get_text_range().strip()
+            if len(text) < 25:
+                if ocr is None:
+                    ocr = _get_low_ram_ocr()
+                bitmap = page.render(scale=150 / 72)
+                pil_img = bitmap.to_pil()
+                res = ocr(np.array(pil_img))
+                ocr_lines = list(res.txts) if getattr(res, "txts", None) else []
+                text = "\n".join(ocr_lines)
+            if text:
+                pages_md.append(f"## Page {idx}\n\n{text}")
+        return "\n\n".join(pages_md), meta
+
+    return input_path.read_text(encoding="utf-8-sig", errors="replace"), meta
 
 
 def deterministic_compact(md_text: str) -> str:
@@ -169,12 +275,15 @@ def xlsx_fallback_to_markdown(file_path: Path) -> str:
 
 def extract_local_draft(
     input_path: Path,
-    converter: DocumentConverter,
+    converter: Any,
+    low_ram: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """
-    Runs local structural/OCR extraction using Docling or deterministic parsers.
+    Runs local structural/OCR extraction using Docling, Low-RAM RapidOCR, or deterministic parsers.
     Returns (raw_markdown, metadata).
     """
+    if low_ram:
+        return extract_low_ram(input_path)
     ext = input_path.suffix.lower()
     meta: dict[str, Any] = {"engine": "docling"}
 
@@ -312,7 +421,16 @@ def pro_verify_and_optimize(
                 temperature=0.0,
             ),
         )
-        return strip_wrapping_fences(response.text or "")
+        result_text = strip_wrapping_fences(response.text or "")
+        if not result_text.strip():
+            finish_reason = None
+            if getattr(response, "candidates", None):
+                finish_reason = getattr(response.candidates[0], "finish_reason", None)
+            raise RuntimeError(
+                f"Gemini ({model_name}) returned empty output (finish_reason={finish_reason}). "
+                "Try switching model (e.g. gemini-2.5-flash) or check API quota/safety filters."
+            )
+        return result_text
     finally:
         if uploaded_file is not None:
             try:
@@ -422,13 +540,14 @@ def process_file(
     target_root: Path,
     output_dir: Path,
     used_outputs: set[Path],
-    converter: DocumentConverter,
+    converter: Any,
     api_key: str,
     model_name: str,
     local_only: bool = False,
     strict_verify: bool = False,
+    low_ram: bool = False,
 ) -> dict[str, Any]:
-    raw_draft_md, meta = extract_local_draft(input_path, converter)
+    raw_draft_md, meta = extract_local_draft(input_path, converter, low_ram=low_ram)
     compact_md = deterministic_compact(raw_draft_md)
     raw_tokens = count_tokens(raw_draft_md)
 
@@ -464,6 +583,9 @@ def process_file(
         final_nums = extract_numbers(final_md)
         missing_nums = list((source_nums - final_nums).elements())
         added_nums = list((final_nums - source_nums).elements())
+
+    if not final_md.strip():
+        raise RuntimeError("Conversion produced empty Markdown output.")
 
     final_tokens = count_tokens(final_md)
     saved_pct = round((1 - (final_tokens / max(1, raw_tokens))) * 100, 1)
@@ -501,6 +623,7 @@ def main() -> None:
     parser.add_argument("target", help="File or directory path")
     parser.add_argument("-o", "--out", default="./verified_md", help="Output folder")
     parser.add_argument("--local-only", action="store_true", help="Run local Docling/deterministic parsers without Gemini API")
+    parser.add_argument("--low-ram", action="store_true", help="Lightweight offline mode for weak/low-RAM PCs (skips Docling/TableFormer)")
     parser.add_argument("--model", default="gemini-2.5-pro", help="Gemini model name (default: gemini-2.5-pro)")
     parser.add_argument("--strict-verify", action="store_true", help="Run a second-pass visual audit when Gemini corrects OCR numbers")
     parser.add_argument("--report", action="store_true", help="Write conversion_report.json in the output folder")
@@ -513,8 +636,12 @@ def main() -> None:
     output_dir = Path(args.out)
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
-    print("Initializing Docling layout & table models...")
-    converter = build_docling_converter()
+    if args.low_ram:
+        print("Running in Low-RAM Offline mode (PyPDFium2 + RapidOCR)...")
+        converter = None
+    else:
+        print("Initializing Docling layout & table models...")
+        converter = build_docling_converter()
 
     if target.is_file():
         files = [target]
@@ -541,8 +668,9 @@ def main() -> None:
                 converter=converter,
                 api_key=api_key,
                 model_name=args.model,
-                local_only=args.local_only,
+                local_only=args.local_only or args.low_ram,
                 strict_verify=args.strict_verify,
+                low_ram=args.low_ram,
             )
             reports.append(report)
 
