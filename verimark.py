@@ -313,7 +313,13 @@ def extract_local_draft(
             tmp_path.unlink(missing_ok=True)
 
         if not raw_md:
-            raw_md = f"[No text detected by local OCR. Image dimensions: {img_meta['width']}x{img_meta['height']} ({img_meta['original_format']})]"
+            # Fallback to direct RapidOCR ONNX if Docling layout/OCR returned empty
+            low_ram_md, _ = extract_low_ram(input_path)
+            if low_ram_md and not low_ram_md.startswith("[No text detected"):
+                raw_md = low_ram_md
+                meta["engine"] = "docling_with_rapidocr_fallback"
+            else:
+                raw_md = f"[No text detected by local OCR. Image dimensions: {img_meta['width']}x{img_meta['height']} ({img_meta['original_format']})]"
         return raw_md, meta
 
     if ext == ".xlsx":
