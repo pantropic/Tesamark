@@ -7,13 +7,14 @@ set -euo pipefail
 python3 -m venv .venv_mac
 source .venv_mac/bin/activate
 pip install --upgrade pip
-pip install docling google-genai tiktoken openpyxl python-docx pillow python-dotenv customtkinter pyinstaller onnxruntime
+pip install docling google-genai tiktoken openpyxl python-docx pillow python-dotenv pywebview pyinstaller onnxruntime
 
 pyinstaller --noconfirm --clean \
   --onedir --windowed \
   --name VeriMark \
   --hidden-import verimark \
-  --collect-all customtkinter \
+  --add-data "ui:ui" \
+  --collect-all webview \
   --collect-all docling \
   --collect-all docling_core \
   --collect-all docling_ibm_models \
