@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 
-contextBridge.exposeInMainWorld("verimark", {
+contextBridge.exposeInMainWorld("tesamark", {
   getInit: () => ipcRenderer.invoke("get-init"),
   saveSettings: (settings: unknown) => ipcRenderer.invoke("save-settings", settings),
   saveApiKey: (key: string) => ipcRenderer.invoke("save-api-key", key),

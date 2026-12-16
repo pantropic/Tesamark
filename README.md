@@ -1,4 +1,4 @@
-# VeriMark
+# Tesamark
 
 High-precision Dual-Engine + Verification converter that turns PDFs, images (screenshots, receipts, charts, diagrams, photos), and Office/CSV documents into clean, token-dense Markdown.
 
@@ -19,8 +19,8 @@ High-precision Dual-Engine + Verification converter that turns PDFs, images (scr
 
 ## Desktop App
 
-- **Windows:** Run `dist\VeriMark\VeriMark.exe` (no terminal required).
-- **macOS:** Run `./build_mac_dmg.sh` on a Mac to build `VeriMark.app` and `VeriMark.dmg`.
+- **Windows:** Run `electron-app\release\win-unpacked\Tesamark.exe` (no terminal required).
+- **macOS:** Run `npm run dist:mac` inside `electron-app` on a Mac to build `Tesamark.dmg`.
 
 ## CLI Usage
 
@@ -30,9 +30,9 @@ High-precision Dual-Engine + Verification converter that turns PDFs, images (scr
    ```
 2. Run:
    ```bat
-   verimark.bat path\to\image_or_doc.png -o .\verified_md --strict-verify --report
+   tesamark.bat path\to\image_or_doc.png -o .\verified_md --strict-verify --report
    ```
    Or offline:
    ```bat
-   verimark.bat .\samples --local-only -o .\verified_md --report
+   tesamark.bat .\samples --local-only -o .\verified_md --report
    ```

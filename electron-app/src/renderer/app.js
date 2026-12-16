@@ -39,7 +39,7 @@
 
   async function persistSettings() {
     state.outputDir = $("outputPath").value.trim();
-    state = await window.verimark.saveSettings(state);
+    state = await window.tesamark.saveSettings(state);
     applyStateToUI();
   }
 
@@ -62,22 +62,22 @@
   async function handleCommand(cmd) {
     closeMenus();
     if (cmd === "pick-file") {
-      const p = await window.verimark.pickFile();
+      const p = await window.tesamark.pickFile();
       if (p) $("inputPath").value = p;
     } else if (cmd === "pick-folder") {
-      const p = await window.verimark.pickFolder();
+      const p = await window.tesamark.pickFolder();
       if (p) $("inputPath").value = p;
     } else if (cmd === "reveal-output") {
-      await window.verimark.revealOutput($("outputPath").value);
+      await window.tesamark.revealOutput($("outputPath").value);
     } else if (cmd === "convert") {
       await startConversion();
     } else if (cmd === "open-settings") {
       openSettingsSheet();
     } else if (cmd === "export-settings") {
-      const res = await window.verimark.exportSettings(state);
+      const res = await window.tesamark.exportSettings(state);
       if (res.ok) $("statusText").textContent = "Settings exported (API key excluded).";
     } else if (cmd === "import-settings") {
-      const res = await window.verimark.importSettings();
+      const res = await window.tesamark.importSettings();
       if (res.ok && res.settings) {
         state = res.settings;
         applyStateToUI();
@@ -109,7 +109,7 @@
     $("statusText").textContent = "Converting…";
     $("logPane").textContent = "";
 
-    const res = await window.verimark.runConversion({
+    const res = await window.tesamark.runConversion({
       target,
       outputDir: state.outputDir,
       mode: state.mode,
@@ -132,7 +132,7 @@
   window.addEventListener("DOMContentLoaded", async () => {
     renderIcons();
 
-    const init = await window.verimark.getInit();
+    const init = await window.tesamark.getInit();
     state = init.settings;
     $("apiKeyInput").value = init.apiKey || "";
 
@@ -151,13 +151,13 @@
 
     applyStateToUI();
 
-    window.verimark.onLog((line) => {
+    window.tesamark.onLog((line) => {
       const pane = $("logPane");
       pane.textContent = pane.textContent ? `${pane.textContent}\n${line}` : line;
       pane.scrollTop = pane.scrollHeight;
     });
 
-    window.verimark.onMenuCommand((cmd) => {
+    window.tesamark.onMenuCommand((cmd) => {
       handleCommand(cmd);
     });
   });
@@ -173,7 +173,7 @@
   $("tbSettings").addEventListener("click", () => openSettingsSheet());
 
   $("pickOutputBtn").addEventListener("click", async () => {
-    const p = await window.verimark.pickFolder();
+    const p = await window.tesamark.pickFolder();
     if (p) {
       $("outputPath").value = p;
       await persistSettings();
@@ -188,7 +188,7 @@
   });
 
   $("saveKeyBtn").addEventListener("click", async () => {
-    await window.verimark.saveApiKey($("apiKeyInput").value);
+    await window.tesamark.saveApiKey($("apiKeyInput").value);
     $("statusDot").className = "status-dot ok";
     $("statusText").textContent = "API key saved securely.";
   });
@@ -250,7 +250,7 @@
   $("exportSettingsBtn").addEventListener("click", () => handleCommand("export-settings"));
   $("importSettingsBtn").addEventListener("click", () => handleCommand("import-settings"));
   $("settingsCancelBtn").addEventListener("click", async () => {
-    const init = await window.verimark.getInit();
+    const init = await window.tesamark.getInit();
     state = init.settings;
     applyStateToUI();
     closeSettingsSheet();

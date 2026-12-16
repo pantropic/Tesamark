@@ -15,7 +15,7 @@ SUPPORTED_EXTS = {
     ".docx", ".xlsx", ".pptx", ".html", ".htm", ".asciidoc", ".adoc",
 }
 
-USER_CONFIG_DIR = Path.home() / ".verimark"
+USER_CONFIG_DIR = Path.home() / ".tesamark"
 USER_ENV_PATH = USER_CONFIG_DIR / ".env"
 
 load_dotenv(USER_ENV_PATH)
@@ -28,7 +28,7 @@ def resolve_ui_path() -> Path:
     return Path(__file__).resolve().parent / "ui" / "index.html"
 
 
-class VeriMarkApi:
+class TesamarkApi:
     def __init__(self) -> None:
         self._window: webview.Window | None = None
         self._converter: Any = None
@@ -44,7 +44,7 @@ class VeriMarkApi:
 
     def get_initial_state(self) -> dict[str, str]:
         return {
-            "default_output": str(Path.home() / "Documents" / "VeriMark_Output"),
+            "default_output": str(Path.home() / "Documents" / "Tesamark_Output"),
             "api_key": os.environ.get("GEMINI_API_KEY", ""),
         }
 
@@ -69,7 +69,7 @@ class VeriMarkApi:
         return self.pick_folder()
 
     def open_output_folder(self, folder: str) -> None:
-        out_dir = Path(folder.strip() or (Path.home() / "Documents" / "VeriMark_Output"))
+        out_dir = Path(folder.strip() or (Path.home() / "Documents" / "Tesamark_Output"))
         out_dir.mkdir(parents=True, exist_ok=True)
         if sys.platform == "win32":
             os.startfile(out_dir)  # noqa: S606
@@ -126,7 +126,7 @@ class VeriMarkApi:
             target=self._run_worker,
             args=(
                 target,
-                Path(out_str or (Path.home() / "Documents" / "VeriMark_Output")),
+                Path(out_str or (Path.home() / "Documents" / "Tesamark_Output")),
                 api_key,
                 model_name,
                 local_only,
@@ -168,7 +168,7 @@ class VeriMarkApi:
         strict_verify: bool,
         save_report: bool,
     ) -> None:
-        from verimark import build_docling_converter, process_file
+        from tesamark import build_docling_converter, process_file
 
         try:
             if not low_ram and self._converter is None:
@@ -248,10 +248,10 @@ class VeriMarkApi:
 
 
 if __name__ == "__main__":
-    api = VeriMarkApi()
+    api = TesamarkApi()
     ui_file = resolve_ui_path()
     window = webview.create_window(
-        "VeriMark",
+        "Tesamark",
         url=ui_file.as_uri(),
         js_api=api,
         width=1020,

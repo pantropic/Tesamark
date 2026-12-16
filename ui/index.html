@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VeriMark</title>
+  <title>Tesamark</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -493,7 +493,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">VeriMark</div>
+          <div class="brand-title">Tesamark</div>
           <div class="brand-sub">High-Precision Multimodal &amp; Offline Document-to-Markdown</div>
         </div>
       </div>
@@ -636,11 +636,11 @@
     const themeBtn = $("themeBtn");
 
     function applyPrefs() {
-      const reduced = localStorage.getItem("verimark_reduce_transparency") === "1";
+      const reduced = localStorage.getItem("tesamark_reduce_transparency") === "1";
       document.documentElement.classList.toggle("reduce-transparency", reduced);
       reduceBtn.setAttribute("aria-pressed", String(reduced));
 
-      const theme = localStorage.getItem("verimark_theme") || "dark";
+      const theme = localStorage.getItem("tesamark_theme") || "dark";
       document.documentElement.setAttribute("data-theme", theme);
       $("themeLabel").textContent = theme === "dark" ? "Light" : "Dark";
     }
@@ -648,13 +648,13 @@
 
     reduceBtn.addEventListener("click", () => {
       const next = !document.documentElement.classList.contains("reduce-transparency");
-      localStorage.setItem("verimark_reduce_transparency", next ? "1" : "0");
+      localStorage.setItem("tesamark_reduce_transparency", next ? "1" : "0");
       applyPrefs();
     });
 
     themeBtn.addEventListener("click", () => {
       const curr = document.documentElement.getAttribute("data-theme");
-      localStorage.setItem("verimark_theme", curr === "dark" ? "light" : "dark");
+      localStorage.setItem("tesamark_theme", curr === "dark" ? "light" : "dark");
       applyPrefs();
     });
 

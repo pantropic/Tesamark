@@ -1,7 +1,7 @@
 {
-  "name": "verimark",
+  "name": "tesamark",
   "version": "1.0.0",
-  "description": "VeriMark — Dual-Engine & Offline Document-to-Markdown Converter",
+  "description": "Tesamark — Dual-Engine & Offline Document-to-Markdown Converter",
   "main": "dist-electron/main.js",
   "scripts": {
     "build": "tsc && npm run copy-assets",
@@ -13,8 +13,8 @@
     "dist:mac": "npm run build && electron-builder --mac dmg"
   },
   "build": {
-    "appId": "com.verimark.app",
-    "productName": "VeriMark",
+    "appId": "com.tesamark.app",
+    "productName": "Tesamark",
     "directories": {
       "output": "release"
     },
@@ -24,8 +24,8 @@
     ],
     "extraResources": [
       {
-        "from": "../verimark.py",
-        "to": "backend/verimark.py"
+        "from": "../tesamark.py",
+        "to": "backend/tesamark.py"
       }
     ],
     "win": {

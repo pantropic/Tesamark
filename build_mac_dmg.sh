@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build VeriMark.app and VeriMark.dmg on macOS
+# Build Tesamark.app and Tesamark.dmg on macOS
 # Requires Python 3.10+ and Xcode Command Line Tools (hdiutil)
 
 python3 -m venv .venv_mac
@@ -11,8 +11,8 @@ pip install docling google-genai tiktoken openpyxl python-docx pillow python-dot
 
 pyinstaller --noconfirm --clean \
   --onedir --windowed \
-  --name VeriMark \
-  --hidden-import verimark \
+  --name Tesamark \
+  --hidden-import tesamark \
   --add-data "ui:ui" \
   --collect-all webview \
   --collect-all docling \
@@ -27,14 +27,14 @@ pyinstaller --noconfirm --clean \
   --collect-all doclang \
   --hidden-import tiktoken_ext.openai_public \
   --hidden-import tiktoken_ext \
-  verimark_gui.py
+  tesamark_gui.py
 
-rm -rf dmg_staging VeriMark.dmg
+rm -rf dmg_staging Tesamark.dmg
 mkdir -p dmg_staging
-cp -R dist/VeriMark.app dmg_staging/
+cp -R dist/Tesamark.app dmg_staging/
 ln -s /Applications dmg_staging/Applications
 
-hdiutil create -volname "VeriMark" -srcfolder dmg_staging -ov -format UDZO VeriMark.dmg
+hdiutil create -volname "Tesamark" -srcfolder dmg_staging -ov -format UDZO Tesamark.dmg
 rm -rf dmg_staging
 
-echo "Built VeriMark.dmg successfully!"
+echo "Built Tesamark.dmg successfully!"

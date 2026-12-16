@@ -34,7 +34,7 @@ function getSecretsPath(): string {
 }
 
 function resolveOutputDir(rawDir?: string): string {
-  const fallback = path.join(app.getPath("downloads"), "VeriMark");
+  const fallback = path.join(app.getPath("downloads"), "Tesamark");
   if (!rawDir || !rawDir.trim()) return fallback;
   const parent = path.dirname(rawDir);
   if (fs.existsSync(rawDir) || fs.existsSync(parent)) {
@@ -101,7 +101,7 @@ function getBackendPaths(): { pythonExe: string; scriptPath: string; cwd: string
   const repoRoot = app.isPackaged
     ? path.join(process.resourcesPath, "backend")
     : path.resolve(__dirname, "..", "..");
-  const scriptPath = path.join(repoRoot, "verimark.py");
+  const scriptPath = path.join(repoRoot, "tesamark.py");
 
   const venvPy = isMac
     ? path.resolve(__dirname, "..", "..", ".venv", "bin", "python")
@@ -265,7 +265,7 @@ ipcMain.handle("export-settings", async (_e, current: AppSettings) => {
   if (!mainWindow) return { ok: false };
   const res = await dialog.showSaveDialog(mainWindow, {
     title: "Export Settings",
-    defaultPath: "verimark-settings.json",
+    defaultPath: "tesamark-settings.json",
     filters: [{ name: "JSON", extensions: ["json"] }],
   });
   if (res.canceled || !res.filePath) return { ok: false };

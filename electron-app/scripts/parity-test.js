@@ -28,7 +28,7 @@ const pyExe = process.platform === "darwin"
   ? path.join(repoRoot, ".venv", "bin", "python")
   : path.join(repoRoot, ".venv", "Scripts", "python.exe");
 
-execFileSync(pyExe, [path.join(repoRoot, "verimark.py"), path.join(repoRoot, "samples"), "--low-ram", "-o", sampleOut], {
+execFileSync(pyExe, [path.join(repoRoot, "tesamark.py"), path.join(repoRoot, "samples"), "--low-ram", "-o", sampleOut], {
   cwd: repoRoot,
   stdio: "inherit",
 });
