@@ -97,17 +97,28 @@ function saveApiKey(key: string): void {
   }
 }
 
+function findVenvPython(): string {
+  const relVenv = isMac ? path.join(".venv", "bin", "python") : path.join(".venv", "Scripts", "python.exe");
+  const searchRoots = [
+    path.resolve(__dirname, "..", ".."),
+    path.dirname(process.execPath),
+    path.resolve(path.dirname(process.execPath), ".."),
+    path.resolve(path.dirname(process.execPath), "..", ".."),
+    path.resolve(path.dirname(process.execPath), "..", "..", ".."),
+  ];
+  for (const base of searchRoots) {
+    const candidate = path.join(base, relVenv);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return isMac ? "python3" : "python";
+}
+
 function getBackendPaths(): { pythonExe: string; scriptPath: string; cwd: string } {
   const repoRoot = app.isPackaged
     ? path.join(process.resourcesPath, "backend")
     : path.resolve(__dirname, "..", "..");
   const scriptPath = path.join(repoRoot, "tesamark.py");
-
-  const venvPy = isMac
-    ? path.resolve(__dirname, "..", "..", ".venv", "bin", "python")
-    : path.resolve(__dirname, "..", "..", ".venv", "Scripts", "python.exe");
-
-  const pythonExe = fs.existsSync(venvPy) ? venvPy : isMac ? "python3" : "python";
+  const pythonExe = findVenvPython();
   return { pythonExe, scriptPath, cwd: repoRoot };
 }
 
