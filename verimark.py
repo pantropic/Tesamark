@@ -1,0 +1,572 @@
+import argparse
+import csv
+import json
+import os
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+import re
+import tempfile
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import openpyxl
+import tiktoken
+from dotenv import load_dotenv
+from docling.datamodel.base_models import InputFormat
+from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
+from docling.document_converter import DocumentConverter, PdfFormatOption
+from google import genai
+from google.genai import types
+from PIL import Image, ImageOps
+
+# Load .env from current directory or script directory if present
+load_dotenv()
+load_dotenv(Path(__file__).resolve().parent / ".env")
+
+ENCODER = tiktoken.get_encoding("cl100k_base")
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif", ".bmp", ".gif"}
+PDF_EXTS = {".pdf"}
+VISUAL_EXTS = IMAGE_EXTS | PDF_EXTS
+CSV_EXTS = {".csv", ".tsv"}
+PLAIN_TEXT_EXTS = {".txt", ".md", ".json", ".log", ".yaml", ".yml"}
+DOCLING_OFFICE_EXTS = {".docx", ".xlsx", ".pptx", ".html", ".htm", ".asciidoc", ".adoc"}
+SUPPORTED_EXTS = VISUAL_EXTS | CSV_EXTS | PLAIN_TEXT_EXTS | DOCLING_OFFICE_EXTS
+
+INLINE_IMAGE_MAX_BYTES = 18 * 1024 * 1024  # 18 MB safe inline threshold
+
+
+def count_tokens(text: str) -> int:
+    return len(ENCODER.encode(text))
+
+
+def extract_numbers(text: str) -> Counter:
+    """Extracts normalized numbers/amounts to verify zero data corruption."""
+    raw_nums = re.findall(r"(?<![A-Za-z0-9_])-?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)%?(?![A-Za-z0-9_])", text)
+    normalized = [n.replace(",", "") for n in raw_nums]
+    return Counter(normalized)
+
+
+def build_docling_converter() -> DocumentConverter:
+    """Configures Docling with high-accuracy table structure recognition."""
+    pdf_options = PdfPipelineOptions()
+    pdf_options.do_ocr = True
+    pdf_options.do_table_structure = True
+    pdf_options.table_structure_options.mode = TableFormerMode.ACCURATE
+
+    return DocumentConverter(
+        format_options={
+            InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options)
+        }
+    )
+
+
+def deterministic_compact(md_text: str) -> str:
+    """Removes token bloat while preserving 100% of structural meaning."""
+    # Replace base64 image blobs with compact tags
+    md_text = re.sub(r"!\[([^\]]*)\]\(data:image\/[^)]+\)", r"[Image: \1]", md_text)
+    # Compact table padding on the same line only (preserve newlines between rows!)
+    md_text = re.sub(r"\|[ \t]+", "| ", md_text)
+    md_text = re.sub(r"[ \t]+\|", " |", md_text)
+    md_text = re.sub(
+        r"\|[ \t:-]+\|",
+        lambda m: re.sub(r"-{3,}", "---", m.group(0).replace(" ", "").replace("\t", "")),
+        md_text,
+    )
+    # Collapse excessive blank lines
+    md_text = re.sub(r"\n{3,}", "\n\n", md_text)
+    return md_text.strip()
+
+
+def preprocess_image(image_path: Path) -> tuple[bytes, dict[str, Any]]:
+    """
+    Loads an image, applies EXIF orientation so rotated photos are upright,
+    and returns normalized PNG bytes plus image metadata.
+    """
+    with Image.open(image_path) as img:
+        orig_format = img.format or image_path.suffix.lstrip(".").upper()
+        transposed = ImageOps.exif_transpose(img)
+        if transposed.mode not in ("RGB", "RGBA"):
+            transposed = transposed.convert("RGB")
+        elif transposed.mode == "RGBA":
+            # Flatten alpha onto white background for clean OCR & vision reading
+            bg = Image.new("RGB", transposed.size, (255, 255, 255))
+            bg.paste(transposed, mask=transposed.split()[3])
+            transposed = bg
+
+        width, height = transposed.size
+        # Upscale small images (< 1200px on shortest side) so local OCR reads small fonts cleanly
+        if min(width, height) < 1200:
+            scale = 2
+            transposed = transposed.resize((width * scale, height * scale), Image.Resampling.LANCZOS)
+            width, height = transposed.size
+
+        buf = tempfile.SpooledTemporaryFile(max_size=INLINE_IMAGE_MAX_BYTES)
+        transposed.save(buf, format="PNG")
+        buf.seek(0)
+        png_bytes = buf.read()
+
+    meta = {
+        "width": width,
+        "height": height,
+        "original_format": orig_format,
+    }
+    return png_bytes, meta
+
+
+def csv_to_markdown(file_path: Path) -> str:
+    """Deterministically converts CSV/TSV to a clean Markdown table."""
+    delimiter = "\t" if file_path.suffix.lower() == ".tsv" else ","
+    with file_path.open("r", encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.reader(f, delimiter=delimiter))
+
+    if not rows:
+        return ""
+
+    max_cols = max(len(r) for r in rows)
+    padded = [r + [""] * (max_cols - len(r)) for r in rows]
+
+    def fmt_row(r: list[str]) -> str:
+        escaped = [cell.replace("|", "\\|").replace("\n", " ").strip() for cell in r]
+        return "| " + " | ".join(escaped) + " |"
+
+    header = fmt_row(padded[0])
+    sep = "| " + " | ".join(["---"] * max_cols) + " |"
+    body = [fmt_row(r) for r in padded[1:]]
+    return "\n".join([header, sep, *body])
+
+
+def xlsx_fallback_to_markdown(file_path: Path) -> str:
+    """Deterministic openpyxl fallback for Excel workbooks."""
+    wb = openpyxl.load_workbook(file_path, data_only=True)
+    sections: list[str] = []
+    for sheet_name in wb.sheetnames:
+        ws = wb[sheet_name]
+        rows = [
+            ["" if cell is None else str(cell) for cell in row]
+            for row in ws.iter_rows(values_only=True)
+        ]
+        # Strip trailing completely empty rows
+        while rows and all(c.strip() == "" for c in rows[-1]):
+            rows.pop()
+        if not rows:
+            continue
+
+        max_cols = max(len(r) for r in rows)
+        padded = [r + [""] * (max_cols - len(r)) for r in rows]
+
+        def fmt_row(r: list[str]) -> str:
+            escaped = [c.replace("|", "\\|").replace("\n", " ").strip() for c in r]
+            return "| " + " | ".join(escaped) + " |"
+
+        header = fmt_row(padded[0])
+        sep = "| " + " | ".join(["---"] * max_cols) + " |"
+        body = [fmt_row(r) for r in padded[1:]]
+        sections.append(f"## Sheet: {sheet_name}\n\n" + "\n".join([header, sep, *body]))
+    return "\n\n".join(sections)
+
+
+def extract_local_draft(
+    input_path: Path,
+    converter: DocumentConverter,
+) -> tuple[str, dict[str, Any]]:
+    """
+    Runs local structural/OCR extraction using Docling or deterministic parsers.
+    Returns (raw_markdown, metadata).
+    """
+    ext = input_path.suffix.lower()
+    meta: dict[str, Any] = {"engine": "docling"}
+
+    if ext in CSV_EXTS:
+        meta["engine"] = "deterministic_csv"
+        return csv_to_markdown(input_path), meta
+
+    if ext in PLAIN_TEXT_EXTS:
+        meta["engine"] = "deterministic_text"
+        return input_path.read_text(encoding="utf-8-sig", errors="replace"), meta
+
+    if ext in IMAGE_EXTS:
+        png_bytes, img_meta = preprocess_image(input_path)
+        meta.update(img_meta)
+        meta["png_bytes"] = png_bytes
+        # Run Docling on a normalized temporary PNG so EXIF rotation & WEBP/BMP work reliably
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+            tmp.write(png_bytes)
+            tmp_path = Path(tmp.name)
+        try:
+            result = converter.convert(str(tmp_path))
+            raw_md = result.document.export_to_markdown().strip()
+        except Exception as e:
+            meta["docling_warning"] = str(e)
+            raw_md = ""
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+        if not raw_md:
+            raw_md = f"[No text detected by local OCR. Image dimensions: {img_meta['width']}x{img_meta['height']} ({img_meta['original_format']})]"
+        return raw_md, meta
+
+    if ext == ".xlsx":
+        try:
+            result = converter.convert(str(input_path))
+            raw_md = result.document.export_to_markdown()
+            if raw_md.strip():
+                return raw_md, meta
+        except Exception:
+            pass
+        meta["engine"] = "deterministic_openpyxl"
+        return xlsx_fallback_to_markdown(input_path), meta
+
+    # PDF, DOCX, PPTX, HTML, etc.
+    result = converter.convert(str(input_path))
+    return result.document.export_to_markdown(), meta
+
+
+def strip_wrapping_fences(text: str) -> str:
+    """Removes accidental outer ```markdown ... ``` wrappers if the model emits them."""
+    stripped = text.strip()
+    match = re.match(r"^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$", stripped, re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    return stripped
+
+
+def pro_verify_and_optimize(
+    file_path: Path,
+    draft_md: str,
+    api_key: str,
+    model_name: str,
+    meta: dict[str, Any],
+) -> str:
+    """
+    Uses Gemini (default 2.5 Pro) at temperature=0.0 to:
+    - For Images: Perform full multimodal comprehension (scene/UI/diagram/chart + 100% verbatim OCR/table check).
+    - For PDFs: Cross-check actual PDF pages against Docling's Markdown cell-by-cell.
+    - For Office/CSV/Text: Optimize structure while preserving every number and entity verbatim.
+    """
+    client = genai.Client(api_key=api_key)
+    ext = file_path.suffix.lower()
+
+    system_instruction = (
+        "You are a precision multimodal document-and-image-to-Markdown compiler for downstream AI agents. "
+        "Your highest priority is 100% factual, visual, and numerical accuracy—never guess, round, extrapolate, or invent data. "
+        "Your second priority is completeness combined with token efficiency: capture everything meaningful in the input "
+        "using dense, clean Markdown without decorative filler, repeated headers/footers, or padded table whitespace."
+    )
+
+    uploaded_file = None
+    try:
+        if ext in IMAGE_EXTS:
+            png_bytes: bytes | None = meta.get("png_bytes")
+            if png_bytes and len(png_bytes) <= INLINE_IMAGE_MAX_BYTES:
+                media_part = types.Part.from_bytes(data=png_bytes, mime_type="image/png")
+            else:
+                uploaded_file = client.files.upload(file=str(file_path))
+                media_part = uploaded_file
+
+            prompt = (
+                "Inspect the attached image pixel-by-pixel and compare it against the local OCR draft below.\n"
+                "Produce a complete, 100% accurate Markdown representation that captures EVERYTHING in the image:\n"
+                "1. **Visual & Contextual Understanding:** If the image is a photo, UI screenshot, diagram, chart, scene, or mixed visual, "
+                "include a concise `## Visual Overview` describing exactly what is shown (subjects, UI state, layout, highlighted items, spatial relationships, colors/badges that convey meaning). "
+                "Do not invent details that are not clearly visible. (If it is purely a scanned text page/table, you may omit the overview or keep it to 1 line.)\n"
+                "2. **100% Verbatim Text & Table Transcription:** Transcribe EVERY visible word, number, currency symbol, date, code, email, URL, label, badge, and footnote verbatim. "
+                "Fix any OCR mistakes in the draft (e.g., `8` vs `B`, `0` vs `O`, `1` vs `l`, shifted table columns, merged cells, missing decimal points).\n"
+                "3. **Charts, Graphs & Diagrams:** If there is a chart/graph, extract all titles, axis labels, units, legends, and data points into a Markdown table (mark any visually read/estimated values with `~`). "
+                "If there is a flowchart, architecture diagram, or hierarchy, represent it with a `mermaid` block or structured nested list preserving every node, arrow, and label.\n"
+                "4. **Output Format:** Output ONLY the final verified Markdown—no intro/outro chatter or outer ```markdown``` fence.\n\n"
+                f"LOCAL OCR DRAFT:\n{draft_md}"
+            )
+            contents: list[Any] = [media_part, prompt]
+
+        elif ext in PDF_EXTS:
+            uploaded_file = client.files.upload(file=str(file_path))
+            prompt = (
+                "Cross-examine the attached original PDF pages against the Docling draft Markdown below.\n"
+                "1. Fix any misread characters, shifted table columns, merged cells, or wrong multi-column reading order.\n"
+                "2. Ensure every number, currency amount, date, code, email, and proper noun matches the original PDF verbatim.\n"
+                "3. If any page contains charts, diagrams, or important figures, summarize their exact labels and data in Markdown.\n"
+                "4. Remove repetitive page headers, footers, watermarks, and excessive whitespace to save tokens.\n"
+                "5. Output ONLY the final verified Markdown—no explanations or outer ```markdown``` fence.\n\n"
+                f"DRAFT MARKDOWN:\n{draft_md}"
+            )
+            contents = [uploaded_file, prompt]
+
+        else:
+            prompt = (
+                "Optimize the following deterministically extracted document into clean, token-dense Markdown for an AI agent.\n"
+                "1. Preserve EVERY number, formula result, entity name, date, URL, and fact verbatim.\n"
+                "2. Keep or convert grids into compact Markdown tables (`| col1 | col2 |`).\n"
+                "3. Strip empty rows, redundant boilerplate, and navigation noise.\n"
+                "4. Output ONLY the final Markdown—no intro, outro, or outer ```markdown``` fence.\n\n"
+                f"EXTRACTED CONTENT:\n{draft_md}"
+            )
+            contents = [prompt]
+
+        response = client.models.generate_content(
+            model=model_name,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                temperature=0.0,
+            ),
+        )
+        return strip_wrapping_fences(response.text or "")
+    finally:
+        if uploaded_file is not None:
+            try:
+                client.files.delete(name=uploaded_file.name)
+            except Exception:
+                pass
+
+
+def repair_deterministic_numbers(
+    draft_md: str,
+    final_md: str,
+    missing_nums: list[str],
+    added_nums: list[str],
+    api_key: str,
+    model_name: str,
+) -> str:
+    """
+    For non-OCR deterministic files (XLSX/CSV/DOCX), asks Gemini to fix any
+    dropped or hallucinated numbers detected by the audit gate.
+    """
+    client = genai.Client(api_key=api_key)
+    prompt = (
+        "Your previous Markdown optimization had a numeric integrity mismatch against the deterministic source.\n"
+        f"- Numbers missing from your output: {missing_nums[:20]}\n"
+        f"- Numbers added/altered in your output: {added_nums[:20]}\n\n"
+        "Fix the Markdown so EVERY number in the source appears verbatim with zero omissions, rounding, or alterations.\n"
+        "Output ONLY the corrected Markdown.\n\n"
+        f"SOURCE EXTRACT:\n{draft_md}\n\n"
+        f"PREVIOUS OUTPUT:\n{final_md}"
+    )
+    response = client.models.generate_content(
+        model=model_name,
+        contents=[prompt],
+        config=types.GenerateContentConfig(temperature=0.0),
+    )
+    return strip_wrapping_fences(response.text or "")
+
+
+def strict_verify_visual_numbers(
+    file_path: Path,
+    final_md: str,
+    missing_nums: list[str],
+    added_nums: list[str],
+    api_key: str,
+    model_name: str,
+    meta: dict[str, Any],
+) -> str:
+    """
+    Optional second-pass check on visual files when final numbers differ from Docling OCR.
+    Confirms against the actual image/PDF whether every number in final_md is 100% accurate.
+    """
+    client = genai.Client(api_key=api_key)
+    ext = file_path.suffix.lower()
+    uploaded_file = None
+    try:
+        if ext in IMAGE_EXTS and meta.get("png_bytes") and len(meta["png_bytes"]) <= INLINE_IMAGE_MAX_BYTES:
+            media_part: Any = types.Part.from_bytes(data=meta["png_bytes"], mime_type="image/png")
+        else:
+            uploaded_file = client.files.upload(file=str(file_path))
+            media_part = uploaded_file
+
+        prompt = (
+            "Perform a strict numeric and text audit of the Markdown below against the attached original visual document.\n"
+            f"Local OCR differed on these tokens: removed={missing_nums[:15]}, added={added_nums[:15]}.\n"
+            "Verify every single number, currency amount, date, and proper noun against the image/PDF itself.\n"
+            "If everything in the Markdown matches the visual original 100%, return the Markdown unchanged. "
+            "Otherwise, return the corrected Markdown. Output ONLY Markdown."
+            f"\n\nMARKDOWN TO AUDIT:\n{final_md}"
+        )
+        response = client.models.generate_content(
+            model=model_name,
+            contents=[media_part, prompt],
+            config=types.GenerateContentConfig(temperature=0.0),
+        )
+        return strip_wrapping_fences(response.text or "")
+    finally:
+        if uploaded_file is not None:
+            try:
+                client.files.delete(name=uploaded_file.name)
+            except Exception:
+                pass
+
+
+def resolve_output_path(
+    input_path: Path,
+    target_root: Path,
+    output_dir: Path,
+    used_outputs: set[Path],
+) -> Path:
+    """Computes collision-free output .md path preserving relative structure for directories."""
+    if target_root.is_file():
+        rel_parent = Path(".")
+    else:
+        rel_parent = input_path.parent.relative_to(target_root)
+
+    candidate_dir = output_dir / rel_parent
+    candidate = candidate_dir / f"{input_path.stem}.md"
+    if candidate in used_outputs:
+        ext_tag = input_path.suffix.lstrip(".").lower() or "file"
+        candidate = candidate_dir / f"{input_path.stem}_{ext_tag}.md"
+    used_outputs.add(candidate)
+    return candidate
+
+
+def process_file(
+    input_path: Path,
+    target_root: Path,
+    output_dir: Path,
+    used_outputs: set[Path],
+    converter: DocumentConverter,
+    api_key: str,
+    model_name: str,
+    local_only: bool = False,
+    strict_verify: bool = False,
+) -> dict[str, Any]:
+    raw_draft_md, meta = extract_local_draft(input_path, converter)
+    compact_md = deterministic_compact(raw_draft_md)
+    raw_tokens = count_tokens(raw_draft_md)
+
+    is_visual = input_path.suffix.lower() in VISUAL_EXTS
+
+    if not local_only:
+        if not api_key:
+            raise RuntimeError("GEMINI_API_KEY is not set. Add it to .env, export it, or run with --local-only.")
+        final_md = pro_verify_and_optimize(input_path, compact_md, api_key, model_name, meta)
+    else:
+        final_md = compact_md
+
+    # Automated numeric integrity audit
+    source_nums = extract_numbers(compact_md)
+    final_nums = extract_numbers(final_md)
+    missing_nums = list((source_nums - final_nums).elements())
+    added_nums = list((final_nums - source_nums).elements())
+
+    # Auto-repair deterministic files if LLM dropped or altered any number
+    if not local_only and not is_visual and (missing_nums or added_nums):
+        final_md = repair_deterministic_numbers(
+            compact_md, final_md, missing_nums, added_nums, api_key, model_name
+        )
+        final_nums = extract_numbers(final_md)
+        missing_nums = list((source_nums - final_nums).elements())
+        added_nums = list((final_nums - source_nums).elements())
+
+    # Optional strict second-pass visual audit when Gemini modified OCR numbers
+    if not local_only and is_visual and strict_verify and (missing_nums or added_nums):
+        final_md = strict_verify_visual_numbers(
+            input_path, final_md, missing_nums, added_nums, api_key, model_name, meta
+        )
+        final_nums = extract_numbers(final_md)
+        missing_nums = list((source_nums - final_nums).elements())
+        added_nums = list((final_nums - source_nums).elements())
+
+    final_tokens = count_tokens(final_md)
+    saved_pct = round((1 - (final_tokens / max(1, raw_tokens))) * 100, 1)
+
+    out_file = resolve_output_path(input_path, target_root, output_dir, used_outputs)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    out_file.write_text(final_md, encoding="utf-8")
+
+    if not missing_nums and not added_nums:
+        audit_status = "PASS"
+    elif is_visual and not local_only:
+        audit_status = "VISUAL_CORRECTED"
+    else:
+        audit_status = "CHECK_NUMBERS"
+
+    return {
+        "file": input_path.name,
+        "source_path": str(input_path),
+        "output": str(out_file),
+        "engine": meta.get("engine", "docling"),
+        "mode": "local_only" if local_only else model_name,
+        "raw_tokens": raw_tokens,
+        "final_tokens": final_tokens,
+        "saved_pct": saved_pct,
+        "audit_status": audit_status,
+        "missing_numbers": missing_nums[:10],
+        "added_numbers": added_nums[:10],
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="High-accuracy AI file & image-to-Markdown converter with multimodal cross-checking and number auditing."
+    )
+    parser.add_argument("target", help="File or directory path")
+    parser.add_argument("-o", "--out", default="./verified_md", help="Output folder")
+    parser.add_argument("--local-only", action="store_true", help="Run local Docling/deterministic parsers without Gemini API")
+    parser.add_argument("--model", default="gemini-2.5-pro", help="Gemini model name (default: gemini-2.5-pro)")
+    parser.add_argument("--strict-verify", action="store_true", help="Run a second-pass visual audit when Gemini corrects OCR numbers")
+    parser.add_argument("--report", action="store_true", help="Write conversion_report.json in the output folder")
+    args = parser.parse_args()
+
+    target = Path(args.target)
+    if not target.exists():
+        raise FileNotFoundError(f"Target not found: {target}")
+
+    output_dir = Path(args.out)
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    print("Initializing Docling layout & table models...")
+    converter = build_docling_converter()
+
+    if target.is_file():
+        files = [target]
+    else:
+        files = [
+            p for p in sorted(target.rglob("*"))
+            if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS
+        ]
+
+    if not files:
+        print(f"No supported files found in {target}")
+        return
+
+    used_outputs: set[Path] = set()
+    reports: list[dict[str, Any]] = []
+
+    for f in files:
+        try:
+            report = process_file(
+                input_path=f,
+                target_root=target,
+                output_dir=output_dir,
+                used_outputs=used_outputs,
+                converter=converter,
+                api_key=api_key,
+                model_name=args.model,
+                local_only=args.local_only,
+                strict_verify=args.strict_verify,
+            )
+            reports.append(report)
+
+            if report["audit_status"] == "PASS":
+                audit_msg = "PASS"
+            elif report["audit_status"] == "VISUAL_CORRECTED":
+                audit_msg = f"VISUAL_CORRECTED (-{report['missing_numbers']} +{report['added_numbers']})"
+            else:
+                audit_msg = f"CHECK_NUMBERS (-{report['missing_numbers']} +{report['added_numbers']})"
+
+            print(
+                f"[OK] {report['file']} -> {report['output']} | "
+                f"Tokens: {report['raw_tokens']} -> {report['final_tokens']} ({report['saved_pct']}% saved) | "
+                f"Audit: {audit_msg}"
+            )
+        except Exception as e:
+            print(f"[ERROR] {f.name}: {e}")
+
+    if args.report and reports:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "conversion_report.json"
+        report_path.write_text(json.dumps(reports, indent=2), encoding="utf-8")
+        print(f"Saved audit report to {report_path}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,12 @@
+.venv/
+.venv_mac/
+build/
+dist/
+__pycache__/
+*.pyc
+.env
+test_out/
+verified_md/
+dmg_staging/
+*.dmg
+*.spec
