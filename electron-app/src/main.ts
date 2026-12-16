@@ -1,0 +1,365 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, shell } from "electron";
+import { spawn } from "child_process";
+import * as fs from "fs";
+import * as path from "path";
+
+const isMac = process.platform === "darwin";
+
+interface AppSettings {
+  outputDir: string;
+  mode: "dual" | "docling" | "lowram";
+  model: string;
+  strictVerify: boolean;
+  saveReport: boolean;
+  reduceTransparency: boolean;
+}
+
+const DEFAULT_SETTINGS: AppSettings = {
+  outputDir: "",
+  mode: "dual",
+  model: "gemini-2.5-pro",
+  strictVerify: true,
+  saveReport: true,
+  reduceTransparency: false,
+};
+
+let mainWindow: BrowserWindow | null = null;
+
+function getSettingsPath(): string {
+  return path.join(app.getPath("userData"), "settings.json");
+}
+
+function getSecretsPath(): string {
+  return path.join(app.getPath("userData"), "api_key.enc");
+}
+
+function resolveOutputDir(rawDir?: string): string {
+  const fallback = path.join(app.getPath("downloads"), "VeriMark");
+  if (!rawDir || !rawDir.trim()) return fallback;
+  const parent = path.dirname(rawDir);
+  if (fs.existsSync(rawDir) || fs.existsSync(parent)) {
+    return rawDir;
+  }
+  return fallback;
+}
+
+function loadSettings(): AppSettings {
+  try {
+    const p = getSettingsPath();
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, "utf8")) as Partial<AppSettings>;
+      return {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        outputDir: resolveOutputDir(parsed.outputDir),
+      };
+    }
+  } catch {
+    // ignore corrupt settings and fall back
+  }
+  return { ...DEFAULT_SETTINGS, outputDir: resolveOutputDir() };
+}
+
+function saveSettings(settings: AppSettings): AppSettings {
+  const clean: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    ...settings,
+    outputDir: resolveOutputDir(settings.outputDir),
+  };
+  fs.mkdirSync(path.dirname(getSettingsPath()), { recursive: true });
+  fs.writeFileSync(getSettingsPath(), JSON.stringify(clean, null, 2) + "\n", "utf8");
+  return clean;
+}
+
+function loadApiKey(): string {
+  try {
+    const p = getSecretsPath();
+    if (fs.existsSync(p) && safeStorage.isEncryptionAvailable()) {
+      const buf = fs.readFileSync(p);
+      return safeStorage.decryptString(buf);
+    }
+  } catch {
+    // ignore
+  }
+  return process.env.GEMINI_API_KEY || "";
+}
+
+function saveApiKey(key: string): void {
+  const p = getSecretsPath();
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  if (!key.trim()) {
+    if (fs.existsSync(p)) fs.unlinkSync(p);
+    return;
+  }
+  if (safeStorage.isEncryptionAvailable()) {
+    const enc = safeStorage.encryptString(key.trim());
+    fs.writeFileSync(p, enc);
+  }
+}
+
+function getBackendPaths(): { pythonExe: string; scriptPath: string; cwd: string } {
+  const repoRoot = app.isPackaged
+    ? path.join(process.resourcesPath, "backend")
+    : path.resolve(__dirname, "..", "..");
+  const scriptPath = path.join(repoRoot, "verimark.py");
+
+  const venvPy = isMac
+    ? path.resolve(__dirname, "..", "..", ".venv", "bin", "python")
+    : path.resolve(__dirname, "..", "..", ".venv", "Scripts", "python.exe");
+
+  const pythonExe = fs.existsSync(venvPy) ? venvPy : isMac ? "python3" : "python";
+  return { pythonExe, scriptPath, cwd: repoRoot };
+}
+
+function buildMacMenu(): void {
+  if (!isMac) {
+    Menu.setApplicationMenu(null);
+    return;
+  }
+  const sendCmd = (cmd: string) => {
+    mainWindow?.webContents.send("menu-command", cmd);
+  };
+  const template: Electron.MenuItemConstructorOptions[] = [
+    { role: "appMenu" },
+    {
+      label: "File",
+      submenu: [
+        { label: "Pick File…", accelerator: "CmdOrCtrl+O", click: () => sendCmd("pick-file") },
+        { label: "Pick Folder…", accelerator: "CmdOrCtrl+Shift+O", click: () => sendCmd("pick-folder") },
+        { type: "separator" },
+        { label: "Convert to Markdown", accelerator: "CmdOrCtrl+Enter", click: () => sendCmd("convert") },
+        { label: "Show in Finder", accelerator: "CmdOrCtrl+Shift+R", click: () => sendCmd("reveal-output") },
+        { type: "separator" },
+        { role: "close" },
+      ],
+    },
+    { role: "editMenu" },
+    {
+      label: "Settings",
+      submenu: [
+        { label: "General Settings…", accelerator: "CmdOrCtrl+,", click: () => sendCmd("open-settings") },
+        { label: "Export Settings…", click: () => sendCmd("export-settings") },
+        { label: "Import Settings…", click: () => sendCmd("import-settings") },
+      ],
+    },
+    { role: "windowMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function createWindow(): void {
+  const dark = nativeTheme.shouldUseDarkColors;
+
+  mainWindow = new BrowserWindow({
+    width: 1060,
+    height: 740,
+    minWidth: 860,
+    minHeight: 620,
+    backgroundColor: dark ? "#1C1C1E" : "#FFFFFF",
+    titleBarStyle: "hidden",
+    ...(isMac
+      ? { trafficLightPosition: { x: 16, y: 18 } }
+      : {
+          titleBarOverlay: {
+            color: "#00000000",
+            symbolColor: dark ? "#F2F2F7" : "#1C1C1E",
+            height: 52,
+          },
+        }),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+
+  mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
+  buildMacMenu();
+
+  nativeTheme.on("updated", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const isDark = nativeTheme.shouldUseDarkColors;
+    mainWindow.setBackgroundColor(isDark ? "#1C1C1E" : "#FFFFFF");
+    if (!isMac) {
+      mainWindow.setTitleBarOverlay({
+        color: "#00000000",
+        symbolColor: isDark ? "#F2F2F7" : "#1C1C1E",
+        height: 52,
+      });
+    }
+  });
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (!isMac) app.quit();
+});
+
+// IPC Handlers
+ipcMain.handle("get-init", () => {
+  const settings = loadSettings();
+  const apiKey = loadApiKey();
+  return {
+    settings,
+    hasApiKey: Boolean(apiKey),
+    apiKey,
+    platform: {
+      isMac,
+      shortcutKey: isMac ? "Cmd" : "Ctrl",
+      revealLabel: isMac ? "Show in Finder" : "Show in File Explorer",
+      deviceLabel: isMac ? "this Mac" : "this PC",
+      keyStoreLabel: isMac ? "Keychain" : "Credential Manager",
+    },
+  };
+});
+
+ipcMain.handle("save-settings", (_e, next: AppSettings) => {
+  return saveSettings(next);
+});
+
+ipcMain.handle("save-api-key", (_e, key: string) => {
+  saveApiKey(key);
+  return { ok: true };
+});
+
+ipcMain.handle("pick-file", async () => {
+  if (!mainWindow) return "";
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ["openFile"],
+    filters: [
+      {
+        name: "Documents & Images",
+        extensions: [
+          "png", "jpg", "jpeg", "webp", "tiff", "tif", "bmp", "gif",
+          "pdf", "csv", "tsv", "txt", "md", "json", "docx", "xlsx", "pptx",
+        ],
+      },
+      { name: "All Files", extensions: ["*"] },
+    ],
+  });
+  return res.canceled ? "" : res.filePaths[0] || "";
+});
+
+ipcMain.handle("pick-folder", async () => {
+  if (!mainWindow) return "";
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ["openDirectory", "createDirectory"],
+  });
+  return res.canceled ? "" : res.filePaths[0] || "";
+});
+
+ipcMain.handle("reveal-output", async (_e, folder: string) => {
+  const resolved = resolveOutputDir(folder);
+  fs.mkdirSync(resolved, { recursive: true });
+  await shell.openPath(resolved);
+});
+
+ipcMain.handle("export-settings", async (_e, current: AppSettings) => {
+  if (!mainWindow) return { ok: false };
+  const res = await dialog.showSaveDialog(mainWindow, {
+    title: "Export Settings",
+    defaultPath: "verimark-settings.json",
+    filters: [{ name: "JSON", extensions: ["json"] }],
+  });
+  if (res.canceled || !res.filePath) return { ok: false };
+  const exportObj = {
+    version: 1,
+    note: "API keys are excluded for security.",
+    settings: current,
+  };
+  fs.writeFileSync(res.filePath, JSON.stringify(exportObj, null, 2) + "\n", "utf8");
+  return { ok: true, path: res.filePath };
+});
+
+ipcMain.handle("import-settings", async () => {
+  if (!mainWindow) return { ok: false };
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: "Import Settings",
+    properties: ["openFile"],
+    filters: [{ name: "JSON", extensions: ["json"] }],
+  });
+  if (res.canceled || !res.filePaths[0]) return { ok: false };
+  const raw = JSON.parse(fs.readFileSync(res.filePaths[0], "utf8"));
+  const incoming = (raw.settings || raw) as Partial<AppSettings>;
+  const merged = saveSettings({ ...loadSettings(), ...incoming });
+  return { ok: true, settings: merged };
+});
+
+ipcMain.handle(
+  "run-conversion",
+  async (
+    _e,
+    payload: {
+      target: string;
+      outputDir: string;
+      mode: "dual" | "docling" | "lowram";
+      model: string;
+      apiKey: string;
+      strictVerify: boolean;
+      saveReport: boolean;
+    }
+  ) => {
+    const outDir = resolveOutputDir(payload.outputDir);
+    fs.mkdirSync(outDir, { recursive: true });
+    const { pythonExe, scriptPath, cwd } = getBackendPaths();
+
+    const args = [scriptPath, payload.target, "-o", outDir];
+    if (payload.mode === "lowram") {
+      args.push("--low-ram");
+    } else if (payload.mode === "docling") {
+      args.push("--local-only");
+    } else {
+      args.push("--model", payload.model || "gemini-2.5-pro");
+      if (payload.strictVerify) args.push("--strict-verify");
+    }
+    if (payload.saveReport) args.push("--report");
+
+    const env = { ...process.env };
+    if (payload.apiKey) env.GEMINI_API_KEY = payload.apiKey;
+
+    return await new Promise<{ ok: boolean; logs: string[]; preview: string; code: number | null }>(
+      (resolve) => {
+        const logs: string[] = [];
+        const child = spawn(pythonExe, args, { cwd, env });
+
+        const handleLine = (chunk: Buffer) => {
+          const text = chunk.toString("utf8");
+          for (const line of text.split(/\r?\n/)) {
+            if (!line.trim()) continue;
+            logs.push(line);
+            mainWindow?.webContents.send("conversion-log", line);
+          }
+        };
+
+        child.stdout.on("data", handleLine);
+        child.stderr.on("data", handleLine);
+
+        child.on("close", (code) => {
+          let preview = "";
+          try {
+            const targetBase = path.basename(payload.target, path.extname(payload.target));
+            const candidate = path.join(outDir, `${targetBase}.md`);
+            if (fs.existsSync(candidate)) {
+              preview = fs.readFileSync(candidate, "utf8");
+            } else {
+              const mdFiles = fs.readdirSync(outDir).filter((f) => f.endsWith(".md"));
+              if (mdFiles.length > 0) {
+                preview = fs.readFileSync(path.join(outDir, mdFiles[mdFiles.length - 1]), "utf8");
+              }
+            }
+          } catch {
+            // ignore preview read errors
+          }
+          resolve({ ok: code === 0, logs, preview, code });
+        });
+      }
+    );
+  }
+);

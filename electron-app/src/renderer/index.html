@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; font-src 'self';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VeriMark</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- 52px Header with 80px left & 144px right reserve on BOTH Mac & Windows -->
+  <header class="app-header">
+    <div class="header-left">
+      <span class="app-title">VeriMark</span>
+      <div class="toolbar-pill glass" role="toolbar" aria-label="Document actions">
+        <button id="tbPickFile" class="btn-glass" title="Pick File">
+          <i data-lucide="file-plus"></i>
+          <span>File…</span>
+        </button>
+        <button id="tbPickFolder" class="btn-glass" title="Pick Folder">
+          <i data-lucide="folder-plus"></i>
+          <span>Folder…</span>
+        </button>
+        <button id="tbConvert" class="btn-glass" title="Convert to Markdown">
+          <i data-lucide="play"></i>
+          <span>Convert</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <div class="toolbar-pill glass" role="toolbar" aria-label="App commands">
+        <button id="tbSettings" class="btn-glass" title="Settings">
+          <i data-lucide="sliders-horizontal"></i>
+          <span>Settings</span>
+        </button>
+        <div class="menu-anchor">
+          <button id="tbMore" class="btn-glass" aria-haspopup="menu" aria-expanded="false" title="More commands">
+            <i data-lucide="ellipsis"></i>
+            <span>More</span>
+          </button>
+          <div id="moreMenu" class="popover-menu glass" role="menu" aria-label="More commands">
+            <button class="menu-item" data-cmd="pick-file" role="menuitem">
+              <span>Pick File…</span><span class="shortcut" data-sc="O"></span>
+            </button>
+            <button class="menu-item" data-cmd="pick-folder" role="menuitem">
+              <span>Pick Folder…</span><span class="shortcut" data-sc="Shift+O"></span>
+            </button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" data-cmd="convert" role="menuitem">
+              <span>Convert to Markdown</span><span class="shortcut" data-sc="Enter"></span>
+            </button>
+            <button class="menu-item" data-cmd="reveal-output" role="menuitem">
+              <span id="menuRevealLabel">Show in File Explorer</span><span class="shortcut" data-sc="Shift+R"></span>
+            </button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" data-cmd="open-settings" role="menuitem">
+              <span>General Settings…</span><span class="shortcut" data-sc=","></span>
+            </button>
+            <button class="menu-item" data-cmd="export-settings" role="menuitem">
+              <span>Export Settings…</span>
+            </button>
+            <button class="menu-item" data-cmd="import-settings" role="menuitem">
+              <span>Import Settings…</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="app-body">
+    <!-- Fixed 240px Sidebar -->
+    <aside class="sidebar" aria-label="Engine configuration">
+      <div>
+        <div class="sidebar-section-title">Engine Mode</div>
+        <div class="nav-list" role="radiogroup" aria-label="Engine mode">
+          <button class="nav-item active" data-mode="dual" role="radio" aria-checked="true">
+            <i data-lucide="sparkles"></i>
+            <span>Dual-Engine AI</span>
+          </button>
+          <button class="nav-item" data-mode="docling" role="radio" aria-checked="false">
+            <i data-lucide="cpu"></i>
+            <span>Offline Docling</span>
+          </button>
+          <button class="nav-item" data-mode="lowram" role="radio" aria-checked="false">
+            <i data-lucide="zap"></i>
+            <span>Low-RAM Offline</span>
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <div class="sidebar-section-title">Verification</div>
+        <div style="display:flex; flex-direction:column; gap:10px; padding: 0 6px;">
+          <div class="menu-anchor">
+            <button id="modelDropdownBtn" class="btn" style="width:100%; justify-content:space-between;" aria-haspopup="listbox" aria-expanded="false">
+              <span id="modelLabel">gemini-2.5-pro</span>
+              <i data-lucide="chevron-down"></i>
+            </button>
+            <div id="modelMenu" class="popover-menu glass" role="listbox" style="left:0; right:0;">
+              <button class="menu-item" data-model="gemini-2.5-pro" role="option">gemini-2.5-pro</button>
+              <button class="menu-item" data-model="gemini-2.5-flash" role="option">gemini-2.5-flash</button>
+              <button class="menu-item" data-model="gemini-3.8-flash" role="option">gemini-3.8-flash</button>
+            </div>
+          </div>
+
+          <button id="strictSwitch" class="switch-btn" role="switch" aria-checked="true">
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span>Strict Visual Verify</span>
+          </button>
+
+          <button id="reportSwitch" class="switch-btn" role="switch" aria-checked="true">
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span>Audit Report (JSON)</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-meta" id="deviceMeta">
+        Keys stored in Credential Manager on this PC.
+      </div>
+    </aside>
+
+    <!-- Main Workspace (solid --bg) -->
+    <main class="main-content">
+      <section class="panel" aria-label="Files and credentials">
+        <div class="field-row">
+          <label class="field-label" for="inputPath">Input Source</label>
+          <input id="inputPath" class="text-input mono" type="text" placeholder="Choose an image, PDF, Office doc, or folder…" />
+          <div class="btn-row">
+            <button id="pickFileBtn" class="btn"><i data-lucide="file"></i>File…</button>
+            <button id="pickFolderBtn" class="btn"><i data-lucide="folder"></i>Folder…</button>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <label class="field-label" for="outputPath">Output Folder</label>
+          <input id="outputPath" class="text-input mono" type="text" />
+          <div class="btn-row">
+            <button id="pickOutputBtn" class="btn">Browse…</button>
+            <button id="revealOutputBtn" class="btn"><span id="revealBtnLabel">Show in File Explorer</span></button>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <label class="field-label" for="apiKeyInput">Gemini API Key</label>
+          <input id="apiKeyInput" class="text-input mono" type="password" placeholder="Stored securely on this device" />
+          <div class="btn-row">
+            <button id="toggleKeyBtn" class="btn">Show</button>
+            <button id="saveKeyBtn" class="btn">Save Key</button>
+            <button id="convertBtn" class="btn btn-primary"><i data-lucide="play"></i>Convert</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel output-panel" aria-label="Conversion output">
+        <div class="output-toolbar">
+          <div class="tab-group" role="tablist">
+            <button class="tab-btn active" data-tab="log" role="tab" aria-selected="true">Conversion Log</button>
+            <button class="tab-btn" data-tab="preview" role="tab" aria-selected="false">Markdown Preview</button>
+          </div>
+          <div class="status-bar">
+            <span id="statusDot" class="status-dot"></span>
+            <span id="statusText">Ready.</span>
+            <button id="copyMdBtn" class="btn" style="height:28px; font-size:12px;">
+              <i data-lucide="copy"></i><span>Copy</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="logPane" class="reading-pane mono-pane" tabindex="0">Ready to convert images, PDFs, Office docs, and CSVs.</div>
+        <div id="previewPane" class="reading-pane hidden" tabindex="0"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings > General Sheet (.glass) -->
+  <div id="settingsBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="sheet glass">
+      <div id="settingsTitle" class="sheet-title">Settings — General</div>
+
+      <button id="reduceTransSwitch" class="switch-btn" role="switch" aria-checked="false">
+        <span class="switch-track"><span class="switch-thumb"></span></span>
+        <span>Reduce transparency</span>
+      </button>
+
+      <div class="sheet-note" id="exportNote">
+        Exporting settings creates a single portable file that works on both Mac and Windows.
+        API keys are excluded for security and remain stored only on this device.
+      </div>
+
+      <div class="btn-row">
+        <button id="exportSettingsBtn" class="btn"><i data-lucide="download"></i>Export Settings…</button>
+        <button id="importSettingsBtn" class="btn"><i data-lucide="upload"></i>Import Settings…</button>
+      </div>
+
+      <!-- Dialog button order: Cancel, then primary at the right -->
+      <div class="sheet-footer">
+        <button id="settingsCancelBtn" class="btn">Cancel</button>
+        <button id="settingsDoneBtn" class="btn btn-primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./assets/lucide/lucide.min.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

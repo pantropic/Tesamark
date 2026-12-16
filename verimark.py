@@ -598,7 +598,8 @@ def process_file(
 
     out_file = resolve_output_path(input_path, target_root, output_dir, used_outputs)
     out_file.parent.mkdir(parents=True, exist_ok=True)
-    out_file.write_text(final_md, encoding="utf-8")
+    with out_file.open("w", encoding="utf-8", newline="\n") as f:
+        f.write(final_md)
 
     if not missing_nums and not added_nums:
         audit_status = "PASS"
@@ -698,7 +699,8 @@ def main() -> None:
     if args.report and reports:
         output_dir.mkdir(parents=True, exist_ok=True)
         report_path = output_dir / "conversion_report.json"
-        report_path.write_text(json.dumps(reports, indent=2), encoding="utf-8")
+        with report_path.open("w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(reports, indent=2))
         print(f"Saved audit report to {report_path}")
 
 
