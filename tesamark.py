@@ -664,6 +664,7 @@ def main() -> None:
 
     used_outputs: set[Path] = set()
     reports: list[dict[str, Any]] = []
+    had_error = False
 
     for f in files:
         try:
@@ -694,6 +695,7 @@ def main() -> None:
                 f"Audit: {audit_msg}"
             )
         except Exception as e:
+            had_error = True
             print(f"[ERROR] {f.name}: {e}")
 
     if args.report and reports:
@@ -702,6 +704,9 @@ def main() -> None:
         with report_path.open("w", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(reports, indent=2))
         print(f"Saved audit report to {report_path}")
+
+    if had_error:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

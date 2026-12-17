@@ -60,12 +60,20 @@ function loadSettings(): AppSettings {
   return { ...DEFAULT_SETTINGS, outputDir: resolveOutputDir() };
 }
 
-function saveSettings(settings: AppSettings): AppSettings {
-  const clean: AppSettings = {
-    ...DEFAULT_SETTINGS,
-    ...settings,
-    outputDir: resolveOutputDir(settings.outputDir),
+function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
+  const mode = raw.mode === "docling" || raw.mode === "lowram" ? raw.mode : "dual";
+  return {
+    outputDir: resolveOutputDir(typeof raw.outputDir === "string" ? raw.outputDir : undefined),
+    mode,
+    model: typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : DEFAULT_SETTINGS.model,
+    strictVerify: typeof raw.strictVerify === "boolean" ? raw.strictVerify : DEFAULT_SETTINGS.strictVerify,
+    saveReport: typeof raw.saveReport === "boolean" ? raw.saveReport : DEFAULT_SETTINGS.saveReport,
+    reduceTransparency: typeof raw.reduceTransparency === "boolean" ? raw.reduceTransparency : DEFAULT_SETTINGS.reduceTransparency,
   };
+}
+
+function saveSettings(settings: AppSettings): AppSettings {
+  const clean = sanitizeSettings(settings);
   fs.mkdirSync(path.dirname(getSettingsPath()), { recursive: true });
   fs.writeFileSync(getSettingsPath(), JSON.stringify(clean, null, 2) + "\n", "utf8");
   return clean;
@@ -297,10 +305,14 @@ ipcMain.handle("import-settings", async () => {
     filters: [{ name: "JSON", extensions: ["json"] }],
   });
   if (res.canceled || !res.filePaths[0]) return { ok: false };
-  const raw = JSON.parse(fs.readFileSync(res.filePaths[0], "utf8"));
-  const incoming = (raw.settings || raw) as Partial<AppSettings>;
-  const merged = saveSettings({ ...loadSettings(), ...incoming });
-  return { ok: true, settings: merged };
+  try {
+    const raw = JSON.parse(fs.readFileSync(res.filePaths[0], "utf8"));
+    const incoming = (raw.settings || raw) as Partial<AppSettings>;
+    const merged = saveSettings({ ...loadSettings(), ...sanitizeSettings(incoming) });
+    return { ok: true, settings: merged };
+  } catch {
+    return { ok: false, error: "Invalid settings JSON file." };
+  }
 });
 
 ipcMain.handle(
@@ -351,6 +363,13 @@ ipcMain.handle(
 
         child.stdout.on("data", handleLine);
         child.stderr.on("data", handleLine);
+
+        child.on("error", (err) => {
+          const msg = `[ERROR] Failed to launch Python backend (${pythonExe}): ${err.message}`;
+          logs.push(msg);
+          mainWindow?.webContents.send("conversion-log", msg);
+          resolve({ ok: false, logs, preview: "", code: -1 });
+        });
 
         child.on("close", (code) => {
           let preview = "";

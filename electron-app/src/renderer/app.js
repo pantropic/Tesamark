@@ -35,6 +35,7 @@
     const isDual = state.mode === "dual";
     $("apiKeyInput").disabled = !isDual;
     $("modelDropdownBtn").disabled = !isDual;
+    $("strictSwitch").disabled = !isDual;
   }
 
   async function persistSettings() {
@@ -81,7 +82,11 @@
       if (res.ok && res.settings) {
         state = res.settings;
         applyStateToUI();
+        $("statusDot").className = "status-dot ok";
         $("statusText").textContent = "Settings imported.";
+      } else if (res.error) {
+        $("statusDot").className = "status-dot err";
+        $("statusText").textContent = res.error;
       }
     }
   }
@@ -108,6 +113,7 @@
     $("statusDot").className = "status-dot running";
     $("statusText").textContent = "Converting…";
     $("logPane").textContent = "";
+    $("previewPane").textContent = "";
 
     const res = await window.tesamark.runConversion({
       target,

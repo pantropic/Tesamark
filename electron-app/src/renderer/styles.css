@@ -397,6 +397,11 @@ html, body {
   font-size: 13px;
   cursor: pointer;
   padding: 2px 0;
+  transition: opacity var(--t-press) var(--ease);
+}
+.switch-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .switch-track {
   width: 36px;

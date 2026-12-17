@@ -1,4 +1,4 @@
-const { app, BrowserWindow, nativeTheme } = require("electron");
+const { app, BrowserWindow, ipcMain, nativeTheme } = require("electron");
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
@@ -8,6 +8,26 @@ fs.mkdirSync(outDir, { recursive: true });
 
 app.whenReady().then(async () => {
   try {
+    ipcMain.handle("get-init", () => ({
+      settings: {
+        outputDir: path.join(app.getPath("downloads"), "Tesamark"),
+        mode: "dual",
+        model: "gemini-2.5-pro",
+        strictVerify: true,
+        saveReport: true,
+        reduceTransparency: false,
+      },
+      hasApiKey: false,
+      apiKey: "",
+      platform: {
+        isMac: process.platform === "darwin",
+        shortcutKey: process.platform === "darwin" ? "Cmd" : "Ctrl",
+        revealLabel: process.platform === "darwin" ? "Show in Finder" : "Show in File Explorer",
+        deviceLabel: process.platform === "darwin" ? "this Mac" : "this PC",
+        keyStoreLabel: process.platform === "darwin" ? "Keychain" : "Credential Manager",
+      },
+    }));
+    ipcMain.handle("save-settings", (_e, s) => s);
     const configs = [
       { theme: "light", scale: 1, name: "light-100" },
       { theme: "dark", scale: 1, name: "dark-100" },
