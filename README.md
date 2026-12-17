@@ -15,6 +15,7 @@ High-precision Dual-Engine & Offline document/image-to-Markdown converter with a
 tesamark/
 ├── tesamark.py                 # Core CLI & conversion engine
 ├── tesamark.bat                # Windows CLI launcher
+├── build_mac.sh                # macOS build-from-source script (.dmg)
 ├── requirements.txt            # Python backend dependencies
 ├── samples/                    # Sample test files (PNG, CSV, XLSX)
 ├── electron-app/               # Cross-platform Electron + TypeScript app
@@ -48,8 +49,21 @@ npm start
 cd electron-app
 npm run test:parity   # Verify bundled assets, LF line endings, & UI layout
 npm run dist:win      # Build Windows NSIS installer (release/Tesamark Setup 1.0.0.exe)
-npm run dist:mac      # Build macOS DMG on macOS (release/Tesamark-1.0.0.dmg)
 ```
+
+### 4. macOS (Build from Source)
+> Prebuilt macOS `.dmg` downloads will follow soon on the [Releases](https://github.com/pantropic/tesamark/releases) page. In the meantime, you can build the Mac app directly from source:
+
+**Prerequisites:** macOS, Python 3.10–3.12, Node.js 20+, and Xcode Command Line Tools (`xcode-select --install`).
+
+```bash
+git clone https://github.com/pantropic/tesamark.git
+cd tesamark
+chmod +x build_mac.sh
+./build_mac.sh
+```
+
+This sets up `.venv`, installs dependencies, runs parity checks, and outputs `Tesamark-1.0.0.dmg` (or `-arm64.dmg`) inside `electron-app/release/`.
 
 ## CLI Usage
 
