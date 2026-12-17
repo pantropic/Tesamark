@@ -24,7 +24,7 @@ tesamark/
 │   ├── src/renderer/           # Shared HTML/CSS/JS UI
 │   └── scripts/                # Asset bundler & parity test suite
 ├── .github/workflows/ci.yml    # GitHub Actions CI workflow
-└── LICENSE                     # MIT License
+└── LICENSE                     # AGPL-3.0-only License
 ```
 
 ## Setup
@@ -77,3 +77,15 @@ python tesamark.py ./samples --local-only -o ./verified_md
 # Low-RAM Offline (Fast CPU)
 python tesamark.py ./samples --low-ram -o ./verified_md
 ```
+
+## License
+
+Copyright (c) 2026 pantropic
+
+Versions of Tesamark after 1.0.0 are licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only). See [LICENSE](LICENSE). Version 1.0.0 was released under the MIT License.
+
+**Closed-source use:** if you can't or don't want to comply with the AGPL, contact akkshay68@proton.me for a commercial license.
+
+Files you convert with Tesamark, and the Markdown it produces, are not covered by this license.
+
+Third-party libraries and AI models have their own licenses. See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 pantropic
+// SPDX-License-Identifier: AGPL-3.0-only
+// Commercial licensing: akkshay68@proton.me
+
 (function () {
   const $ = (id) => document.getElementById(id);
 

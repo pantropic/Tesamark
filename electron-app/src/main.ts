@@ -1,3 +1,7 @@
+// Copyright (c) 2026 pantropic
+// SPDX-License-Identifier: AGPL-3.0-only
+// Commercial licensing: akkshay68@proton.me
+
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, shell } from "electron";
 import { spawn } from "child_process";
 import * as fs from "fs";

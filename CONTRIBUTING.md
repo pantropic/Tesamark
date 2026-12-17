@@ -1,0 +1,1 @@
+Tesamark is offered under both the AGPL-3.0 and commercial licenses. Outside code contributions need a signed contributor license agreement before they can be merged. Email akkshay68@proton.me before starting work. Bug reports and suggestions are welcome without one.

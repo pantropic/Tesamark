@@ -1,3 +1,7 @@
+// Copyright (c) 2026 pantropic
+// SPDX-License-Identifier: AGPL-3.0-only
+// Commercial licensing: akkshay68@proton.me
+
 const assert = require("assert");
 const { execFileSync, spawnSync } = require("child_process");
 const fs = require("fs");
