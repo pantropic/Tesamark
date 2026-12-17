@@ -31,6 +31,13 @@
     "win": {
       "target": ["dir", "nsis"]
     },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Tesamark"
+    },
     "mac": {
       "target": ["dmg"],
       "category": "public.app-category.productivity"
