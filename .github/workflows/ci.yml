@@ -1,0 +1,38 @@
+name: Tesamark CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: |
+          python -m venv .venv
+          .venv/Scripts/python -m pip install -r requirements.txt || .venv/bin/python -m pip install -r requirements.txt
+        shell: bash
+
+      - name: Install Electron dependencies and build
+        working-directory: electron-app
+        run: |
+          npm ci
+          npm run build

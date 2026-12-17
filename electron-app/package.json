@@ -2,6 +2,8 @@
   "name": "tesamark",
   "version": "1.0.0",
   "description": "Tesamark — Dual-Engine & Offline Document-to-Markdown Converter",
+  "author": "Tesamark Contributors",
+  "license": "MIT",
   "main": "dist-electron/main.js",
   "scripts": {
     "build": "tsc && npm run copy-assets",

@@ -1,38 +1,65 @@
 # Tesamark
 
-High-precision Dual-Engine + Verification converter that turns PDFs, images (screenshots, receipts, charts, diagrams, photos), and Office/CSV documents into clean, token-dense Markdown.
+High-precision Dual-Engine & Offline document/image-to-Markdown converter with a unified **Electron + TypeScript** desktop app for Windows and macOS.
 
-## Architecture
+## Features
 
-1. **Engine A — Local Structural & OCR Parsing (`Docling` + deterministic parsers):**
-   - PDFs: `TableFormerMode.ACCURATE` + RapidOCR.
-   - Images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.tiff`, `.bmp`, `.gif`): EXIF auto-rotation, alpha flattening, 2x Lanczos upscaling for small images, and Docling OCR/table analysis (with safe fallback for non-text photos/diagrams).
-   - Spreadsheets & Text (`.csv`, `.tsv`, `.xlsx`, `.docx`, `.pptx`, `.txt`, `.md`, `.json`): Deterministic parsers + Docling structural extraction.
-2. **Engine B — Multimodal Vision & Audit (`Gemini 2.5 Pro`):**
-   - **Images:** Sends the preprocessed image alongside the local OCR draft to Gemini 2.5 Pro (`temperature=0.0`) for pixel-by-pixel verification, `## Visual Overview` scene/UI/layout comprehension, verbatim text/table transcription, chart data table extraction, and Mermaid diagram reconstruction.
-   - **PDFs:** Uploads the PDF to Gemini 2.5 Pro, cross-checks every page against Docling's Markdown, fixes reading order and OCR typos, and automatically deletes the temporary remote upload afterward.
-   - **Office/CSV:** Compacts grids and strips boilerplate while preserving every number, formula result, and entity verbatim.
-3. **Automated Numeric Integrity Gate:**
-   - Compares extracted numbers between the local source and final Markdown.
-   - Automatically runs a targeted repair pass if a deterministic file (`.xlsx`, `.csv`, `.docx`, `.pptx`) drops or alters any figure.
-   - Supports `--strict-verify` for a second-pass visual audit on images/PDFs whenever Gemini corrects local OCR numbers.
+- **Dual-Engine AI:** Combines local neural layout & table recognition (`Docling` + `TableFormer`) with multimodal **Gemini** cross-verification (`temperature=0.0`) and an automated numeric integrity audit gate.
+- **Offline Docling Mode:** Full local neural layout, table reconstruction, and OCR (`Docling` + `RapidOCR`) with zero cloud calls after initial model caching.
+- **Low-RAM Offline Mode (`--low-ram`):** Lightweight CPU-only engine (`PyPDFium2` + `RapidOCR` ONNX + deterministic `openpyxl`/`python-docx`/`csv`) for low-RAM or GPU-less PCs.
+- **Cross-Platform Desktop UI:** Identical layout, tokens, bundled `Inter` & `JetBrains Mono` fonts, `Lucide` icons, **Reduce transparency** accessibility mode, portable **Export/Import Settings…**, and consistent **LF (`\n`)** Markdown output on both Windows and macOS.
 
-## Desktop App
+## Project Structure
 
-- **Windows:** Run `electron-app\release\win-unpacked\Tesamark.exe` (no terminal required).
-- **macOS:** Run `npm run dist:mac` inside `electron-app` on a Mac to build `Tesamark.dmg`.
+```text
+tesamark/
+├── tesamark.py                 # Core CLI & conversion engine
+├── tesamark.bat                # Windows CLI launcher
+├── requirements.txt            # Python backend dependencies
+├── samples/                    # Sample test files (PNG, CSV, XLSX)
+├── electron-app/               # Cross-platform Electron + TypeScript app
+│   ├── src/main.ts             # Secure Electron main process & IPC
+│   ├── src/preload.ts          # Context-isolated preload bridge
+│   ├── src/renderer/           # Shared HTML/CSS/JS UI
+│   └── scripts/                # Asset bundler & parity test suite
+├── .github/workflows/ci.yml    # GitHub Actions CI workflow
+└── LICENSE                     # MIT License
+```
+
+## Setup
+
+### 1. Python Backend (Python 3.10–3.12)
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# macOS:   source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 2. Electron Desktop App
+```bash
+cd electron-app
+npm install
+npm start
+```
+
+### 3. Parity Tests & Packaging
+```bash
+cd electron-app
+npm run test:parity   # Verify bundled assets, LF line endings, & UI layout
+npm run dist:win      # Build Windows NSIS installer (release/Tesamark Setup 1.0.0.exe)
+npm run dist:mac      # Build macOS DMG on macOS (release/Tesamark-1.0.0.dmg)
+```
 
 ## CLI Usage
 
-1. Copy `.env.example` to `.env` and add your Gemini API key:
-   ```env
-   GEMINI_API_KEY=your_api_key_here
-   ```
-2. Run:
-   ```bat
-   tesamark.bat path\to\image_or_doc.png -o .\verified_md --strict-verify --report
-   ```
-   Or offline:
-   ```bat
-   tesamark.bat .\samples --local-only -o .\verified_md --report
-   ```
+```bash
+# Dual-Engine (requires GEMINI_API_KEY in environment or .env)
+python tesamark.py ./samples -o ./verified_md --strict-verify --report
+
+# Offline Docling
+python tesamark.py ./samples --local-only -o ./verified_md
+
+# Low-RAM Offline (Fast CPU)
+python tesamark.py ./samples --low-ram -o ./verified_md
+```
