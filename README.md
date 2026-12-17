@@ -1,19 +1,23 @@
 # Tesamark
 
-High-precision Dual-Engine & Offline document/image-to-Markdown converter with a unified **Electron + TypeScript** desktop app for Windows and macOS.
+**Cut LLM token usage without losing a single number or detail.**
 
-## Features
+Tesamark is a desktop & CLI document-and-image-to-Markdown compiler built for AI workflows. Instead of feeding bloated PDFs, messy spreadsheets, or raw screenshots directly into AI models—wasting tokens on whitespace, repeated headers, and layout noise—Tesamark converts them into **dense, verified, token-efficient Markdown** with an automated numeric integrity check.
 
-- **Dual-Engine AI:** Combines local neural layout & table recognition (`Docling` + `TableFormer`) with multimodal **Gemini** cross-verification (`temperature=0.0`) and an automated numeric integrity audit gate.
+## Why Tesamark for AI Workflows
+
+- **Lower Token Spend:** Strips decorative filler, repeated page headers/footers, and padded table whitespace while tracking exact `cl100k_base` token savings on every file.
+- **Zero-Mistake Numeric Audit:** Verifies every extracted number, currency value, and percentage against the source so compaction never drops or alters data.
+- **Dual-Engine AI (Docling + Gemini):** Combines local neural layout & table structure (`Docling` + `TableFormer`) with multimodal **Gemini** cross-verification (`temperature=0.0`) to fix OCR/column errors and transcribe charts, UI screenshots, and diagrams into clean Markdown/Mermaid.
 - **Offline Docling Mode:** Full local neural layout, table reconstruction, and OCR (`Docling` + `RapidOCR`) with zero cloud calls after initial model caching.
 - **Low-RAM Offline Mode (`--low-ram`):** Lightweight CPU-only engine (`PyPDFium2` + `RapidOCR` ONNX + deterministic `openpyxl`/`python-docx`/`csv`) for low-RAM or GPU-less PCs.
-- **Cross-Platform Desktop UI:** Identical layout, tokens, bundled `Inter` & `JetBrains Mono` fonts, `Lucide` icons, **Reduce transparency** accessibility mode, portable **Export/Import Settings…**, and consistent **LF (`\n`)** Markdown output on both Windows and macOS.
+- **Cross-Platform Desktop App:** Identical layout on Windows and macOS, bundled `Inter` & `JetBrains Mono` fonts, `Lucide` icons, **Reduce transparency** accessibility mode, portable **Export/Import Settings…**, and consistent **LF (`\n`)** Markdown output.
 
 ## Project Structure
 
 ```text
 tesamark/
-├── tesamark.py                 # Core CLI & conversion engine
+├── tesamark.py                 # Core CLI, token counter, & conversion engine
 ├── tesamark.bat                # Windows CLI launcher
 ├── build_mac.sh                # macOS build-from-source script (.dmg)
 ├── requirements.txt            # Python backend dependencies
@@ -48,22 +52,22 @@ npm start
 ```bash
 cd electron-app
 npm run test:parity   # Verify bundled assets, LF line endings, & UI layout
-npm run dist:win      # Build Windows NSIS installer (release/Tesamark Setup 1.0.0.exe)
+npm run dist:win      # Build Windows NSIS installer (release/Tesamark Setup 1.1.0.exe)
 ```
 
 ### 4. macOS (Build from Source)
-> Prebuilt macOS `.dmg` downloads will follow soon on the [Releases](https://github.com/pantropic/tesamark/releases) page. In the meantime, you can build the Mac app directly from source:
+> Prebuilt macOS `.dmg` downloads will follow soon on the [Releases](https://github.com/pantropic/Tesamark/releases) page. In the meantime, you can build the Mac app directly from source:
 
 **Prerequisites:** macOS, Python 3.10–3.12, Node.js 20+, and Xcode Command Line Tools (`xcode-select --install`).
 
 ```bash
-git clone https://github.com/pantropic/tesamark.git
-cd tesamark
+git clone https://github.com/pantropic/Tesamark.git
+cd Tesamark
 chmod +x build_mac.sh
 ./build_mac.sh
 ```
 
-This sets up `.venv`, installs dependencies, runs parity checks, and outputs `Tesamark-1.0.0.dmg` (or `-arm64.dmg`) inside `electron-app/release/`.
+This sets up `.venv`, installs dependencies, runs parity checks, and outputs `Tesamark-1.1.0.dmg` (or `-arm64.dmg`) inside `electron-app/release/`.
 
 ## CLI Usage
 
