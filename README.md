@@ -2,7 +2,7 @@
 
 **Cut LLM token usage without losing a single number or detail.**
 
-Tesamark is a desktop & CLI document-and-image-to-Markdown compiler built for AI workflows. Instead of feeding bloated PDFs, messy spreadsheets, or raw screenshots directly into AI models—wasting tokens on whitespace, repeated headers, and layout noise—Tesamark converts them into **dense, verified, token-efficient Markdown** with an automated numeric integrity check.
+Tesamark is a desktop & CLI document-and-image-to-Markdown compiler built for AI workflows. Instead of feeding bloated PDFs, messy spreadsheets, or raw screenshots directly into AI models (wasting tokens on whitespace, repeated headers, and layout noise), Tesamark converts them into **dense, verified, token-efficient Markdown** with an automated numeric integrity check.
 
 ## Why Tesamark for AI Workflows
 

@@ -369,7 +369,7 @@ def pro_verify_and_optimize(
 
     system_instruction = (
         "You are a precision multimodal document-and-image-to-Markdown compiler for downstream AI agents. "
-        "Your highest priority is 100% factual, visual, and numerical accuracy—never guess, round, extrapolate, or invent data. "
+        "Your highest priority is 100% factual, visual, and numerical accuracy: never guess, round, extrapolate, or invent data. "
         "Your second priority is completeness combined with token efficiency: capture everything meaningful in the input "
         "using dense, clean Markdown without decorative filler, repeated headers/footers, or padded table whitespace."
     )
@@ -394,7 +394,7 @@ def pro_verify_and_optimize(
                 "Fix any OCR mistakes in the draft (e.g., `8` vs `B`, `0` vs `O`, `1` vs `l`, shifted table columns, merged cells, missing decimal points).\n"
                 "3. **Charts, Graphs & Diagrams:** If there is a chart/graph, extract all titles, axis labels, units, legends, and data points into a Markdown table (mark any visually read/estimated values with `~`). "
                 "If there is a flowchart, architecture diagram, or hierarchy, represent it with a `mermaid` block or structured nested list preserving every node, arrow, and label.\n"
-                "4. **Output Format:** Output ONLY the final verified Markdown—no intro/outro chatter or outer ```markdown``` fence.\n\n"
+                "4. **Output Format:** Output ONLY the final verified Markdown, with no intro/outro chatter or outer ```markdown``` fence.\n\n"
                 f"LOCAL OCR DRAFT:\n{draft_md}"
             )
             contents: list[Any] = [media_part, prompt]
@@ -407,7 +407,7 @@ def pro_verify_and_optimize(
                 "2. Ensure every number, currency amount, date, code, email, and proper noun matches the original PDF verbatim.\n"
                 "3. If any page contains charts, diagrams, or important figures, summarize their exact labels and data in Markdown.\n"
                 "4. Remove repetitive page headers, footers, watermarks, and excessive whitespace to save tokens.\n"
-                "5. Output ONLY the final verified Markdown—no explanations or outer ```markdown``` fence.\n\n"
+                "5. Output ONLY the final verified Markdown, with no explanations or outer ```markdown``` fence.\n\n"
                 f"DRAFT MARKDOWN:\n{draft_md}"
             )
             contents = [uploaded_file, prompt]
@@ -418,7 +418,7 @@ def pro_verify_and_optimize(
                 "1. Preserve EVERY number, formula result, entity name, date, URL, and fact verbatim.\n"
                 "2. Keep or convert grids into compact Markdown tables (`| col1 | col2 |`).\n"
                 "3. Strip empty rows, redundant boilerplate, and navigation noise.\n"
-                "4. Output ONLY the final Markdown—no intro, outro, or outer ```markdown``` fence.\n\n"
+                "4. Output ONLY the final Markdown, with no intro, outro, or outer ```markdown``` fence.\n\n"
                 f"EXTRACTED CONTENT:\n{draft_md}"
             )
             contents = [prompt]
