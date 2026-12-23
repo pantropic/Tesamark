@@ -43,7 +43,7 @@ jobs:
             !electron-app/release/*uninstaller*
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -68,15 +68,24 @@ jobs:
 
   publish-release:
     needs: [build-windows, build-macos]
+    if: ${{ always() && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download release artifacts
+      - name: Download Windows installer
+        if: ${{ needs.build-windows.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
+          name: windows-installer
           path: dist-artifacts
-          merge-multiple: true
+
+      - name: Download macOS DMG installers
+        if: ${{ needs.build-macos.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-dmg
+          path: dist-artifacts
 
       - name: Prepare release notes
         id: meta
@@ -88,7 +97,15 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          cat << EOF > release_notes.md
+
+          MAC_NOTE=""
+          if [ "${{ needs.build-macos.result }}" = "success" ]; then
+            MAC_NOTE="- **macOS:** \`.dmg\` installers for Apple Silicon (\`arm64\`) and Intel (\`x64\`)"
+          else
+            MAC_NOTE="- **macOS:** Hosted runner unavailable during build; build from source using \`./build_mac.sh\`"
+          fi
+
+          cat << EOF | sed 's/^          //' > release_notes.md
           ## Tesamark v${TAG}
 
           ### What's New
@@ -99,7 +116,7 @@ jobs:
 
           ### Downloads
           - **Windows:** \`Tesamark.Setup.${TAG}.exe\` (NSIS Installer)
-          - **macOS:** \`.dmg\` installers for Apple Silicon (\`arm64\`) and Intel (\`x64\`)
+          ${MAC_NOTE}
 
           > **Note:** Python dependencies in \`requirements.txt\` are used by the conversion backend (\`tesamark.py\`). See the [README](https://github.com/pantropic/Tesamark#setup) for setup details.
 

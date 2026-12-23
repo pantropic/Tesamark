@@ -10,8 +10,9 @@ jobs:
   build-and-test:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v4
 
@@ -20,16 +21,13 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Verify Python backend syntax
+        run: python -m py_compile tesamark.py
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-
-      - name: Install Python dependencies
-        run: |
-          python -m venv .venv
-          .venv/Scripts/python -m pip install -r requirements.txt || .venv/bin/python -m pip install -r requirements.txt
-        shell: bash
 
       - name: Install Electron dependencies and build
         working-directory: electron-app
