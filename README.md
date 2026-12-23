@@ -55,8 +55,8 @@ npm run test:parity   # Verify bundled assets, LF line endings, & UI layout
 npm run dist:win      # Build Windows NSIS installer (release/Tesamark Setup 1.2.0.exe)
 ```
 
-### 4. macOS (Build from Source)
-> Prebuilt macOS `.dmg` downloads will follow soon on the [Releases](https://github.com/pantropic/Tesamark/releases) page. In the meantime, you can build the Mac app directly from source:
+### 4. macOS (Prebuilt DMG or Build from Source)
+> Prebuilt macOS `.dmg` (Apple Silicon & Intel) and Windows `.exe` installers are published on the [Releases](https://github.com/pantropic/Tesamark/releases) page. You can also build the Mac app directly from source:
 
 **Prerequisites:** macOS, Python 3.10–3.12, Node.js 20+, and Xcode Command Line Tools (`xcode-select --install`).
 

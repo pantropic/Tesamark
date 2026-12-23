@@ -1,0 +1,118 @@
+name: Release Tesamark
+
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. 1.2.0)"
+        required: true
+        default: "1.2.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install and build Windows installer
+        working-directory: electron-app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm ci
+          npm run build
+          npx electron-builder --win nsis --publish never
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            electron-app/release/*Setup*.exe
+            !electron-app/release/*uninstaller*
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install and build macOS DMG (Apple Silicon and Intel)
+        working-directory: electron-app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm ci
+          npm run build
+          npx electron-builder --mac dmg --arm64 --x64 --publish never
+
+      - name: Upload macOS DMG artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: electron-app/release/*.dmg
+
+  publish-release:
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Prepare release notes
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          cat << EOF > release_notes.md
+          ## Tesamark v${TAG}
+
+          ### What's New
+          - **Drag and Drop + Multi-File Batch Queue:** Drop multiple PDFs, Excel workbooks (\`.xlsx\`/\`.xlsm\`), Word/PowerPoint docs, CSVs, or images anywhere in the window, or add whole folders at once with live per-file status and \`%\` token savings.
+          - **Multi-PDF & Excel Reliability Fixes:** Added \`.xlsm\` support, \`openpyxl\` streaming with formula fallback, and automatic fallback from Docling to \`PyPDFium2\` + \`RapidOCR\` so unusual files never abort a batch.
+          - **Origin Folder Default + Permanent Output Setting:** Automatically exports \`.md\` files next to each source file by default, with a per-batch override bar and a permanent output folder option in **Settings: General**.
+          - **Modernized Liquid Glass UI:** Cleaner drag-and-drop workspace, preview-first reading pane (\`15px/24px\`), sidebar API key indicator, and identical layout across Windows and macOS.
+
+          ### Downloads
+          - **Windows:** \`Tesamark.Setup.${TAG}.exe\` (NSIS Installer)
+          - **macOS:** \`.dmg\` installers for Apple Silicon (\`arm64\`) and Intel (\`x64\`)
+
+          > **Note:** Python dependencies in \`requirements.txt\` are used by the conversion backend (\`tesamark.py\`). See the [README](https://github.com/pantropic/Tesamark#setup) for setup details.
+
+          ### License
+          From 1.1.0, Tesamark is licensed under **AGPL-3.0-only**. For closed-source commercial use, contact [akkshay68@proton.me](mailto:akkshay68@proton.me).
+          EOF
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Tesamark v${{ steps.meta.outputs.tag }}
+          body_path: release_notes.md
+          files: dist-artifacts/*
+          draft: false
+          prerelease: false
