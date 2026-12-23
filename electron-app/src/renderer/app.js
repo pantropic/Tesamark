@@ -6,15 +6,25 @@
   const $ = (id) => document.getElementById(id);
 
   let state = {
+    outputMode: "origin",
     outputDir: "",
     mode: "dual",
     model: "gemini-2.5-pro",
     strictVerify: true,
     saveReport: true,
     reduceTransparency: false,
+    pythonPath: "",
   };
+
+  // Batch queue items: { path, name, ext, dir, size, status, statusLabel, outputPath, previewText }
+  let queue = [];
+  let selectedPath = "";
+  let batchOverrideDir = ""; // per-batch override when user clicks Change...
   let running = false;
   let shortcutKey = "Ctrl";
+  let hasApiKey = false;
+  let detectedPython = "";
+  let dragCounter = 0;
 
   function renderIcons() {
     if (window.lucide && typeof window.lucide.createIcons === "function") {
@@ -22,8 +32,128 @@
     }
   }
 
+  function iconForExt(ext) {
+    const e = (ext || "").toUpperCase();
+    if (e === "XLSX" || e === "XLSM" || e === "CSV" || e === "TSV") return "file-spreadsheet";
+    if (["PNG", "JPG", "JPEG", "WEBP", "TIFF", "TIF", "BMP", "GIF"].includes(e)) return "image";
+    if (e === "PDF") return "file-text";
+    return "file";
+  }
+
+  function getUseOriginFolder() {
+    if (batchOverrideDir) return false;
+    return state.outputMode === "origin";
+  }
+
+  function getActiveOutputDir() {
+    if (batchOverrideDir) return batchOverrideDir;
+    return state.outputDir || "";
+  }
+
+  function updateExportBar() {
+    const useOrigin = getUseOriginFolder();
+    if (useOrigin) {
+      if (queue.length > 0) {
+        const dirs = Array.from(new Set(queue.map((q) => q.dir)));
+        $("exportDestText").textContent =
+          dirs.length === 1 ? `Origin folder (${dirs[0]})` : `Origin folders (${dirs.length} folders)`;
+      } else {
+        $("exportDestText").textContent = "Same as origin folder (Auto)";
+      }
+      $("resetOutputBtn").classList.add("hidden");
+    } else if (batchOverrideDir) {
+      $("exportDestText").textContent = batchOverrideDir;
+      $("resetOutputBtn").classList.remove("hidden");
+      $("resetOutputBtn").textContent = state.outputMode === "origin" ? "Use Origin" : "Use Default";
+    } else {
+      $("exportDestText").textContent = `Permanent: ${state.outputDir}`;
+      $("resetOutputBtn").classList.add("hidden");
+    }
+  }
+
+  function updateKeyUI(keyStr) {
+    hasApiKey = Boolean((keyStr || "").trim());
+    $("keyStatusDot").className = hasApiKey ? "status-dot ok" : "status-dot";
+    $("sidebarKeyBtnLabel").textContent = hasApiKey ? "Update Key…" : "Add Key…";
+  }
+
+  function renderQueue() {
+    const hasItems = queue.length > 0;
+    $("dropEmpty").classList.toggle("hidden", hasItems);
+    $("queueActive").classList.toggle("hidden", !hasItems);
+    $("convertBtn").disabled = running || !hasItems;
+    $("tbConvert").disabled = running || !hasItems;
+    $("convertBtnLabel").textContent = queue.length > 1 ? `Convert All (${queue.length})` : "Convert";
+    $("queueCountLabel").textContent = `${queue.length} ${queue.length === 1 ? "file" : "files"} queued`;
+
+    const listEl = $("queueList");
+    listEl.innerHTML = "";
+    for (const item of queue) {
+      const row = document.createElement("div");
+      row.className = `queue-item${item.path === selectedPath ? " selected" : ""}`;
+      row.setAttribute("role", "listitem");
+
+      const iconBox = document.createElement("div");
+      iconBox.className = "file-icon-box";
+      const ic = document.createElement("i");
+      ic.setAttribute("data-lucide", iconForExt(item.ext));
+      iconBox.appendChild(ic);
+
+      const meta = document.createElement("div");
+      meta.className = "file-meta";
+      const nameEl = document.createElement("div");
+      nameEl.className = "file-name";
+      nameEl.textContent = item.name;
+      const dirEl = document.createElement("div");
+      dirEl.className = "file-dir";
+      dirEl.textContent = item.dir;
+      meta.appendChild(nameEl);
+      meta.appendChild(dirEl);
+
+      const badge = document.createElement("span");
+      badge.className = `status-badge ${item.status || ""}`;
+      badge.textContent = item.statusLabel || item.ext || "Queued";
+
+      const rmBtn = document.createElement("button");
+      rmBtn.className = "icon-btn";
+      rmBtn.title = "Remove from queue";
+      rmBtn.disabled = running;
+      const xIc = document.createElement("i");
+      xIc.setAttribute("data-lucide", "x");
+      rmBtn.appendChild(xIc);
+      rmBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (running) return;
+        queue = queue.filter((q) => q.path !== item.path);
+        if (selectedPath === item.path) selectedPath = "";
+        renderQueue();
+        updateExportBar();
+      });
+
+      row.addEventListener("click", async () => {
+        selectedPath = item.path;
+        renderQueue();
+        if (item.outputPath) {
+          const text = await window.tesamark.readFileText(item.outputPath);
+          if (text) {
+            $("previewPane").textContent = text;
+            switchTab("preview");
+          }
+        }
+      });
+
+      row.appendChild(iconBox);
+      row.appendChild(meta);
+      row.appendChild(badge);
+      row.appendChild(rmBtn);
+      listEl.appendChild(row);
+    }
+
+    renderIcons();
+    updateExportBar();
+  }
+
   function applyStateToUI() {
-    $("outputPath").value = state.outputDir || "";
     $("modelLabel").textContent = state.model || "gemini-2.5-pro";
     $("strictSwitch").setAttribute("aria-checked", String(Boolean(state.strictVerify)));
     $("reportSwitch").setAttribute("aria-checked", String(Boolean(state.saveReport)));
@@ -37,13 +167,59 @@
     });
 
     const isDual = state.mode === "dual";
-    $("apiKeyInput").disabled = !isDual;
     $("modelDropdownBtn").disabled = !isDual;
     $("strictSwitch").disabled = !isDual;
+
+    // Settings sheet state
+    $("optOriginBtn").classList.toggle("active", state.outputMode === "origin");
+    $("optPermBtn").classList.toggle("active", state.outputMode === "permanent");
+    $("permOutputInput").value = state.outputDir || "";
+    $("permFolderRow").classList.toggle("hidden", state.outputMode !== "permanent");
+    $("pythonPathInput").value = state.pythonPath || (detectedPython ? `Auto: ${detectedPython}` : "Auto-detected");
+
+    updateExportBar();
+  }
+
+  function switchTab(tabName) {
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+      const active = b.dataset.tab === tabName;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", String(active));
+    });
+    const isPreview = tabName === "preview";
+    $("previewPane").classList.toggle("hidden", !isPreview);
+    $("logPane").classList.toggle("hidden", isPreview);
+  }
+
+  async function addPathsToQueue(rawPaths) {
+    if (!rawPaths || rawPaths.length === 0) return;
+    const inspected = await window.tesamark.inspectPaths(rawPaths);
+    if (!inspected || inspected.length === 0) {
+      $("statusDot").className = "status-dot err";
+      $("statusText").textContent = "No supported files found in selection.";
+      return;
+    }
+    const existing = new Set(queue.map((q) => q.path));
+    let added = 0;
+    for (const item of inspected) {
+      if (!existing.has(item.path)) {
+        existing.add(item.path);
+        queue.push({
+          ...item,
+          status: "",
+          statusLabel: item.ext,
+          outputPath: "",
+        });
+        added++;
+      }
+    }
+    $("statusDot").className = "status-dot";
+    $("statusText").textContent =
+      added > 0 ? `Added ${added} ${added === 1 ? "file" : "files"}.` : "Files already in queue.";
+    renderQueue();
   }
 
   async function persistSettings() {
-    state.outputDir = $("outputPath").value.trim();
     state = await window.tesamark.saveSettings(state);
     applyStateToUI();
   }
@@ -66,14 +242,33 @@
 
   async function handleCommand(cmd) {
     closeMenus();
-    if (cmd === "pick-file") {
-      const p = await window.tesamark.pickFile();
-      if (p) $("inputPath").value = p;
+    if (cmd === "pick-files") {
+      const paths = await window.tesamark.pickFiles();
+      await addPathsToQueue(paths);
     } else if (cmd === "pick-folder") {
-      const p = await window.tesamark.pickFolder();
-      if (p) $("inputPath").value = p;
+      const folder = await window.tesamark.pickFolder();
+      if (folder) await addPathsToQueue([folder]);
+    } else if (cmd === "clear-queue") {
+      if (running) return;
+      queue = [];
+      selectedPath = "";
+      renderQueue();
+      $("statusDot").className = "status-dot";
+      $("statusText").textContent = "Queue cleared.";
     } else if (cmd === "reveal-output") {
-      await window.tesamark.revealOutput($("outputPath").value);
+      const selectedItem = queue.find((q) => q.path === selectedPath && q.outputPath);
+      const firstDone = queue.find((q) => q.outputPath);
+      let target = "";
+      if (selectedItem) {
+        target = selectedItem.outputPath;
+      } else if (firstDone) {
+        target = firstDone.outputPath;
+      } else if (getUseOriginFolder() && queue.length > 0) {
+        target = queue[0].dir;
+      } else {
+        target = getActiveOutputDir();
+      }
+      await window.tesamark.revealPath(target);
     } else if (cmd === "convert") {
       await startConversion();
     } else if (cmd === "open-settings") {
@@ -97,45 +292,58 @@
 
   async function startConversion() {
     if (running) return;
-    const target = $("inputPath").value.trim();
-    if (!target) {
+    if (queue.length === 0) {
       $("statusDot").className = "status-dot err";
-      $("statusText").textContent = "Select an input file or folder first.";
+      $("statusText").textContent = "Add or drop at least one file first.";
       return;
     }
+
     const apiKey = $("apiKeyInput").value.trim();
     if (state.mode === "dual" && !apiKey) {
       $("statusDot").className = "status-dot err";
-      $("statusText").textContent = "Enter a Gemini API key or choose an Offline mode.";
+      $("statusText").textContent = "Add a Gemini API key in Settings or choose an Offline mode.";
+      openSettingsSheet();
       return;
     }
 
     await persistSettings();
     running = true;
-    $("convertBtn").disabled = true;
-    $("tbConvert").disabled = true;
+    queue = queue.map((q) => ({ ...q, status: "", statusLabel: "Pending", outputPath: "" }));
+    renderQueue();
     $("statusDot").className = "status-dot running";
-    $("statusText").textContent = "Converting…";
+    $("statusText").textContent = `Converting ${queue.length} ${queue.length === 1 ? "file" : "files"}…`;
     $("logPane").textContent = "";
-    $("previewPane").textContent = "";
+    $("previewPane").textContent = "Converting…";
 
     const res = await window.tesamark.runConversion({
-      target,
-      outputDir: state.outputDir,
+      targets: queue.map((q) => q.path),
+      useOriginFolder: getUseOriginFolder(),
+      outputDir: getActiveOutputDir(),
       mode: state.mode,
       model: state.model,
       apiKey,
       strictVerify: state.strictVerify,
       saveReport: state.saveReport,
+      pythonPath: state.pythonPath,
     });
 
     running = false;
-    $("convertBtn").disabled = false;
-    $("tbConvert").disabled = false;
+    renderQueue();
     $("statusDot").className = res.ok ? "status-dot ok" : "status-dot err";
-    $("statusText").textContent = res.ok ? "Done." : "Finished with errors.";
+    $("statusText").textContent = res.ok
+      ? `Done! Converted ${res.results.length}/${queue.length} file(s).`
+      : "Finished with errors. Check Conversion Log.";
+
     if (res.preview) {
       $("previewPane").textContent = res.preview;
+      if (res.results.length > 0 && res.results[0].source_path) {
+        selectedPath = res.results[0].source_path;
+        renderQueue();
+      }
+      switchTab("preview");
+    } else if (!res.ok) {
+      $("previewPane").textContent = "Conversion failed. Check the Conversion Log tab for details.";
+      switchTab("log");
     }
   }
 
@@ -143,14 +351,16 @@
     renderIcons();
 
     const init = await window.tesamark.getInit();
+    if (init.version) $("versionPill").textContent = init.version;
     state = init.settings;
+    detectedPython = init.detectedPython || "";
     $("apiKeyInput").value = init.apiKey || "";
+    updateKeyUI(init.apiKey || "");
 
     shortcutKey = init.platform.shortcutKey;
     $("menuRevealLabel").textContent = init.platform.revealLabel;
     $("revealBtnLabel").textContent = init.platform.revealLabel;
-    $("deviceMeta").textContent =
-      `Keys stored in ${init.platform.keyStoreLabel} on ${init.platform.deviceLabel}.`;
+    $("keyCardSub").textContent = `Stored in ${init.platform.keyStoreLabel} on ${init.platform.deviceLabel}.`;
     $("exportNote").textContent =
       `Exporting settings creates a single portable file that works on both Mac and Windows. ` +
       `API keys are excluded for security and remain stored in ${init.platform.keyStoreLabel} on ${init.platform.deviceLabel}.`;
@@ -160,6 +370,7 @@
     });
 
     applyStateToUI();
+    renderQueue();
 
     window.tesamark.onLog((line) => {
       const pane = $("logPane");
@@ -167,40 +378,84 @@
       pane.scrollTop = pane.scrollHeight;
     });
 
+    window.tesamark.onEvent((evt) => {
+      if (!evt || !evt.type) return;
+      const match = queue.find((q) => q.path === evt.source_path || q.name === evt.file);
+      if (!match) return;
+      if (evt.type === "file_start") {
+        match.status = "converting";
+        match.statusLabel = `Converting (${evt.index}/${evt.total})…`;
+        $("statusText").textContent = `Converting (${evt.index}/${evt.total}): ${evt.file}`;
+      } else if (evt.type === "file_done") {
+        match.status = "ok";
+        const saved = typeof evt.saved_pct === "number" ? ` · -${evt.saved_pct}%` : "";
+        match.statusLabel = `${evt.audit_status || "PASS"}${saved}`;
+        match.outputPath = evt.output || "";
+      } else if (evt.type === "file_error") {
+        match.status = "err";
+        match.statusLabel = "ERROR";
+      }
+      renderQueue();
+    });
+
     window.tesamark.onMenuCommand((cmd) => {
       handleCommand(cmd);
     });
   });
 
-  // Toolbar & buttons
-  $("tbPickFile").addEventListener("click", () => handleCommand("pick-file"));
-  $("pickFileBtn").addEventListener("click", () => handleCommand("pick-file"));
+  // Drag & drop across entire window
+  window.addEventListener("dragenter", (e) => {
+    e.preventDefault();
+    dragCounter++;
+    $("dropOverlay").classList.add("open");
+    $("queuePanel").classList.add("drag-active");
+  });
+  window.addEventListener("dragover", (e) => {
+    e.preventDefault();
+  });
+  window.addEventListener("dragleave", (e) => {
+    e.preventDefault();
+    dragCounter = Math.max(0, dragCounter - 1);
+    if (dragCounter === 0) {
+      $("dropOverlay").classList.remove("open");
+      $("queuePanel").classList.remove("drag-active");
+    }
+  });
+  window.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    dragCounter = 0;
+    $("dropOverlay").classList.remove("open");
+    $("queuePanel").classList.remove("drag-active");
+    if (running) return;
+    const files = e.dataTransfer ? Array.from(e.dataTransfer.files) : [];
+    const paths = files.map((f) => window.tesamark.getPathForFile(f)).filter(Boolean);
+    await addPathsToQueue(paths);
+  });
+
+  // Buttons & toolbar
+  $("tbPickFiles").addEventListener("click", () => handleCommand("pick-files"));
+  $("pickFilesBtn").addEventListener("click", () => handleCommand("pick-files"));
+  $("addMoreFilesBtn").addEventListener("click", () => handleCommand("pick-files"));
   $("tbPickFolder").addEventListener("click", () => handleCommand("pick-folder"));
   $("pickFolderBtn").addEventListener("click", () => handleCommand("pick-folder"));
+  $("addMoreFolderBtn").addEventListener("click", () => handleCommand("pick-folder"));
+  $("clearQueueBtn").addEventListener("click", () => handleCommand("clear-queue"));
   $("tbConvert").addEventListener("click", () => handleCommand("convert"));
   $("convertBtn").addEventListener("click", () => handleCommand("convert"));
   $("revealOutputBtn").addEventListener("click", () => handleCommand("reveal-output"));
   $("tbSettings").addEventListener("click", () => openSettingsSheet());
+  $("sidebarKeyBtn").addEventListener("click", () => openSettingsSheet());
 
-  $("pickOutputBtn").addEventListener("click", async () => {
+  $("overrideOutputBtn").addEventListener("click", async () => {
     const p = await window.tesamark.pickFolder();
     if (p) {
-      $("outputPath").value = p;
-      await persistSettings();
+      batchOverrideDir = p;
+      updateExportBar();
     }
   });
-
-  $("toggleKeyBtn").addEventListener("click", () => {
-    const inp = $("apiKeyInput");
-    const isHidden = inp.type === "password";
-    inp.type = isHidden ? "text" : "password";
-    $("toggleKeyBtn").textContent = isHidden ? "Hide" : "Show";
-  });
-
-  $("saveKeyBtn").addEventListener("click", async () => {
-    await window.tesamark.saveApiKey($("apiKeyInput").value);
-    $("statusDot").className = "status-dot ok";
-    $("statusText").textContent = "API key saved securely.";
+  $("resetOutputBtn").addEventListener("click", () => {
+    batchOverrideDir = "";
+    updateExportBar();
   });
 
   // Engine mode selection
@@ -256,35 +511,65 @@
     applyStateToUI();
   });
 
-  // Settings Sheet
+  // Settings Sheet Controls
+  $("optOriginBtn").addEventListener("click", () => {
+    state.outputMode = "origin";
+    applyStateToUI();
+  });
+  $("optPermBtn").addEventListener("click", () => {
+    state.outputMode = "permanent";
+    applyStateToUI();
+  });
+  $("pickPermOutputBtn").addEventListener("click", async () => {
+    const p = await window.tesamark.pickFolder();
+    if (p) {
+      state.outputDir = p;
+      applyStateToUI();
+    }
+  });
+  $("toggleKeyBtn").addEventListener("click", () => {
+    const inp = $("apiKeyInput");
+    const isHidden = inp.type === "password";
+    inp.type = isHidden ? "text" : "password";
+    $("toggleKeyBtn").textContent = isHidden ? "Hide" : "Show";
+  });
+  $("saveKeyBtn").addEventListener("click", async () => {
+    const keyVal = $("apiKeyInput").value;
+    await window.tesamark.saveApiKey(keyVal);
+    updateKeyUI(keyVal);
+    $("statusDot").className = "status-dot ok";
+    $("statusText").textContent = "API key saved securely.";
+  });
+  $("pickPythonBtn").addEventListener("click", async () => {
+    const p = await window.tesamark.pickPython();
+    if (p) {
+      state.pythonPath = p;
+      applyStateToUI();
+    }
+  });
+  $("clearPythonBtn").addEventListener("click", () => {
+    state.pythonPath = "";
+    applyStateToUI();
+  });
   $("exportSettingsBtn").addEventListener("click", () => handleCommand("export-settings"));
   $("importSettingsBtn").addEventListener("click", () => handleCommand("import-settings"));
   $("settingsCancelBtn").addEventListener("click", async () => {
     const init = await window.tesamark.getInit();
+    if (init.version) $("versionPill").textContent = init.version;
     state = init.settings;
     applyStateToUI();
     closeSettingsSheet();
   });
   $("settingsDoneBtn").addEventListener("click", async () => {
+    batchOverrideDir = "";
     await persistSettings();
     closeSettingsSheet();
   });
 
-  // Tabs
+  // Tabs & Copy
   document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach((b) => {
-        b.classList.remove("active");
-        b.setAttribute("aria-selected", "false");
-      });
-      btn.classList.add("active");
-      btn.setAttribute("aria-selected", "true");
-      const isLog = btn.dataset.tab === "log";
-      $("logPane").classList.toggle("hidden", !isLog);
-      $("previewPane").classList.toggle("hidden", isLog);
-    });
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
-
   $("copyMdBtn").addEventListener("click", async () => {
     const text = $("previewPane").textContent || "";
     if (!text) return;
@@ -292,7 +577,7 @@
     $("statusText").textContent = "Markdown copied.";
   });
 
-  // Keyboard shortcuts (Ctrl on Windows, Cmd on Mac)
+  // Keyboard shortcuts
   document.addEventListener("keydown", (e) => {
     const mod = shortcutKey === "Cmd" ? e.metaKey : e.ctrlKey;
     if (e.key === "Escape") {
@@ -307,7 +592,7 @@
       handleCommand("pick-folder");
     } else if (k === "o") {
       e.preventDefault();
-      handleCommand("pick-file");
+      handleCommand("pick-files");
     } else if (k === "enter") {
       e.preventDefault();
       handleCommand("convert");

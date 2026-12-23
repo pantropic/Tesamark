@@ -32,7 +32,7 @@ PDF_EXTS = {".pdf"}
 VISUAL_EXTS = IMAGE_EXTS | PDF_EXTS
 CSV_EXTS = {".csv", ".tsv"}
 PLAIN_TEXT_EXTS = {".txt", ".md", ".json", ".log", ".yaml", ".yml"}
-DOCLING_OFFICE_EXTS = {".docx", ".xlsx", ".pptx", ".html", ".htm", ".asciidoc", ".adoc"}
+DOCLING_OFFICE_EXTS = {".docx", ".xlsx", ".xlsm", ".pptx", ".html", ".htm", ".asciidoc", ".adoc"}
 SUPPORTED_EXTS = VISUAL_EXTS | CSV_EXTS | PLAIN_TEXT_EXTS | DOCLING_OFFICE_EXTS
 
 INLINE_IMAGE_MAX_BYTES = 18 * 1024 * 1024  # 18 MB safe inline threshold
@@ -92,7 +92,7 @@ def extract_low_ram(input_path: Path) -> tuple[str, dict[str, Any]]:
     if ext in PLAIN_TEXT_EXTS:
         return input_path.read_text(encoding="utf-8-sig", errors="replace"), meta
 
-    if ext == ".xlsx":
+    if ext in (".xlsx", ".xlsm"):
         return xlsx_fallback_to_markdown(input_path), meta
 
     if ext == ".docx":
@@ -167,6 +167,8 @@ def extract_low_ram(input_path: Path) -> tuple[str, dict[str, Any]]:
                 text = "\n".join(ocr_lines)
             if text:
                 pages_md.append(f"## Page {idx}\n\n{text}")
+        if not pages_md:
+            return f"# {input_path.stem}\n\n[PDF has {len(pdf)} page(s); no extractable text detected]", meta
         return "\n\n".join(pages_md), meta
 
     return input_path.read_text(encoding="utf-8-sig", errors="replace"), meta
@@ -247,33 +249,54 @@ def csv_to_markdown(file_path: Path) -> str:
     return "\n".join([header, sep, *body])
 
 
-def xlsx_fallback_to_markdown(file_path: Path) -> str:
-    """Deterministic openpyxl fallback for Excel workbooks."""
-    wb = openpyxl.load_workbook(file_path, data_only=True)
+def _read_xlsx_sheets(file_path: Path, data_only: bool) -> list[str]:
+    wb = openpyxl.load_workbook(file_path, data_only=data_only, read_only=True)
     sections: list[str] = []
-    for sheet_name in wb.sheetnames:
-        ws = wb[sheet_name]
-        rows = [
-            ["" if cell is None else str(cell) for cell in row]
-            for row in ws.iter_rows(values_only=True)
-        ]
-        # Strip trailing completely empty rows
-        while rows and all(c.strip() == "" for c in rows[-1]):
-            rows.pop()
-        if not rows:
-            continue
+    try:
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            rows = [
+                ["" if cell is None else str(cell) for cell in row]
+                for row in ws.iter_rows(values_only=True)
+            ]
+            # Strip trailing completely empty rows and skip completely empty leading rows
+            while rows and all(c.strip() == "" for c in rows[-1]):
+                rows.pop()
+            while rows and all(c.strip() == "" for c in rows[0]):
+                rows.pop(0)
+            if not rows:
+                continue
 
-        max_cols = max(len(r) for r in rows)
-        padded = [r + [""] * (max_cols - len(r)) for r in rows]
+            max_cols = max(len(r) for r in rows)
+            if max_cols == 0:
+                continue
+            # Trim trailing completely empty columns
+            while max_cols > 1 and all((r[max_cols - 1] if max_cols - 1 < len(r) else "").strip() == "" for r in rows):
+                max_cols -= 1
 
-        def fmt_row(r: list[str]) -> str:
-            escaped = [c.replace("|", "\\|").replace("\n", " ").strip() for c in r]
-            return "| " + " | ".join(escaped) + " |"
+            padded = [(r[:max_cols] + [""] * max(0, max_cols - len(r))) for r in rows]
 
-        header = fmt_row(padded[0])
-        sep = "| " + " | ".join(["---"] * max_cols) + " |"
-        body = [fmt_row(r) for r in padded[1:]]
-        sections.append(f"## Sheet: {sheet_name}\n\n" + "\n".join([header, sep, *body]))
+            def fmt_row(r: list[str]) -> str:
+                escaped = [c.replace("|", "\\|").replace("\r\n", " ").replace("\n", " ").strip() for c in r]
+                return "| " + " | ".join(escaped) + " |"
+
+            header = fmt_row(padded[0])
+            sep = "| " + " | ".join(["---"] * max_cols) + " |"
+            body = [fmt_row(r) for r in padded[1:]]
+            sections.append(f"## Sheet: {sheet_name}\n\n" + "\n".join([header, sep, *body]))
+    finally:
+        wb.close()
+    return sections
+
+
+def xlsx_fallback_to_markdown(file_path: Path) -> str:
+    """Deterministic openpyxl fallback for Excel workbooks (.xlsx/.xlsm)."""
+    sections = _read_xlsx_sheets(file_path, data_only=True)
+    if not sections:
+        # Retry with data_only=False in case formulas had no cached evaluation values
+        sections = _read_xlsx_sheets(file_path, data_only=False)
+    if not sections:
+        return f"# {file_path.stem}\n\n[Empty workbook: no populated cells found]"
     return "\n\n".join(sections)
 
 
@@ -326,20 +349,31 @@ def extract_local_draft(
                 raw_md = f"[No text detected by local OCR. Image dimensions: {img_meta['width']}x{img_meta['height']} ({img_meta['original_format']})]"
         return raw_md, meta
 
-    if ext == ".xlsx":
-        try:
-            result = converter.convert(str(input_path))
-            raw_md = result.document.export_to_markdown()
-            if raw_md.strip():
-                return raw_md, meta
-        except Exception:
-            pass
+    if ext in (".xlsx", ".xlsm"):
+        if ext == ".xlsx":
+            try:
+                result = converter.convert(str(input_path))
+                raw_md = result.document.export_to_markdown()
+                if raw_md.strip():
+                    return raw_md, meta
+            except Exception as e:
+                meta["docling_warning"] = str(e)
         meta["engine"] = "deterministic_openpyxl"
         return xlsx_fallback_to_markdown(input_path), meta
 
-    # PDF, DOCX, PPTX, HTML, etc.
-    result = converter.convert(str(input_path))
-    return result.document.export_to_markdown(), meta
+    # PDF, DOCX, PPTX, HTML, etc. with automatic lightweight fallback if Docling fails
+    try:
+        result = converter.convert(str(input_path))
+        raw_md = result.document.export_to_markdown()
+        if raw_md.strip():
+            return raw_md, meta
+    except Exception as e:
+        meta["docling_warning"] = str(e)
+
+    fallback_md, fallback_meta = extract_low_ram(input_path)
+    meta.update(fallback_meta)
+    meta["engine"] = "docling_fallback_lowram"
+    return fallback_md, meta
 
 
 def strip_wrapping_fences(text: str) -> str:
@@ -529,18 +563,25 @@ def resolve_output_path(
     target_root: Path,
     output_dir: Path,
     used_outputs: set[Path],
+    same_dir: bool = False,
 ) -> Path:
-    """Computes collision-free output .md path preserving relative structure for directories."""
-    if target_root.is_file():
-        rel_parent = Path(".")
+    """Computes collision-free output .md path in origin folder or target output_dir."""
+    if same_dir:
+        candidate_dir = input_path.parent
+    elif target_root.is_file():
+        candidate_dir = output_dir
     else:
         rel_parent = input_path.parent.relative_to(target_root)
+        candidate_dir = output_dir / rel_parent
 
-    candidate_dir = output_dir / rel_parent
     candidate = candidate_dir / f"{input_path.stem}.md"
     if candidate in used_outputs:
         ext_tag = input_path.suffix.lstrip(".").lower() or "file"
         candidate = candidate_dir / f"{input_path.stem}_{ext_tag}.md"
+        counter = 2
+        while candidate in used_outputs:
+            candidate = candidate_dir / f"{input_path.stem}_{ext_tag}_{counter}.md"
+            counter += 1
     used_outputs.add(candidate)
     return candidate
 
@@ -556,6 +597,7 @@ def process_file(
     local_only: bool = False,
     strict_verify: bool = False,
     low_ram: bool = False,
+    same_dir: bool = False,
 ) -> dict[str, Any]:
     raw_draft_md, meta = extract_local_draft(input_path, converter, low_ram=low_ram)
     compact_md = deterministic_compact(raw_draft_md)
@@ -600,7 +642,9 @@ def process_file(
     final_tokens = count_tokens(final_md)
     saved_pct = round((1 - (final_tokens / max(1, raw_tokens))) * 100, 1)
 
-    out_file = resolve_output_path(input_path, target_root, output_dir, used_outputs)
+    out_file = resolve_output_path(
+        input_path, target_root, output_dir, used_outputs, same_dir=same_dir
+    )
     out_file.parent.mkdir(parents=True, exist_ok=True)
     with out_file.open("w", encoding="utf-8", newline="\n") as f:
         f.write(final_md)
@@ -627,54 +671,80 @@ def process_file(
     }
 
 
+def _emit_event(enabled: bool, payload: dict[str, Any]) -> None:
+    if enabled:
+        print(f"TESAMARK_EVENT:{json.dumps(payload)}", flush=True)
+
+
+def _collect_targets(raw_targets: list[str]) -> list[tuple[Path, Path]]:
+    seen: set[Path] = set()
+    items: list[tuple[Path, Path]] = []
+    for raw in raw_targets:
+        t = Path(raw)
+        if not t.exists():
+            raise FileNotFoundError(f"Target not found: {t}")
+        if t.is_file():
+            resolved = t.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                items.append((t, t))
+        else:
+            for p in sorted(t.rglob("*")):
+                if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS:
+                    resolved = p.resolve()
+                    if resolved not in seen:
+                        seen.add(resolved)
+                        items.append((p, t))
+    return items
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="High-accuracy AI file & image-to-Markdown converter with multimodal cross-checking and number auditing."
     )
-    parser.add_argument("target", help="File or directory path")
+    parser.add_argument("targets", nargs="+", help="One or more file or directory paths")
     parser.add_argument("-o", "--out", default="./verified_md", help="Output folder")
+    parser.add_argument("--same-dir", action="store_true", help="Save each .md next to its source file in the origin folder")
     parser.add_argument("--local-only", action="store_true", help="Run local Docling/deterministic parsers without Gemini API")
     parser.add_argument("--low-ram", action="store_true", help="Lightweight offline mode for weak/low-RAM PCs (skips Docling/TableFormer)")
     parser.add_argument("--model", default="gemini-2.5-pro", help="Gemini model name (default: gemini-2.5-pro)")
     parser.add_argument("--strict-verify", action="store_true", help="Run a second-pass visual audit when Gemini corrects OCR numbers")
     parser.add_argument("--report", action="store_true", help="Write conversion_report.json in the output folder")
+    parser.add_argument("--json-events", action="store_true", help="Print structured TESAMARK_EVENT JSON lines")
     args = parser.parse_args()
 
-    target = Path(args.target)
-    if not target.exists():
-        raise FileNotFoundError(f"Target not found: {target}")
-
+    items = _collect_targets(args.targets)
     output_dir = Path(args.out)
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
+    if not items:
+        print("No supported files found in the selected targets.", flush=True)
+        return
+
     if args.low_ram:
-        print("Running in Low-RAM Offline mode (PyPDFium2 + RapidOCR)...")
+        print("Running in Low-RAM Offline mode (PyPDFium2 + RapidOCR)...", flush=True)
         converter = None
     else:
-        print("Initializing Docling layout & table models...")
+        print("Initializing Docling layout & table models...", flush=True)
         converter = build_docling_converter()
-
-    if target.is_file():
-        files = [target]
-    else:
-        files = [
-            p for p in sorted(target.rglob("*"))
-            if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS
-        ]
-
-    if not files:
-        print(f"No supported files found in {target}")
-        return
 
     used_outputs: set[Path] = set()
     reports: list[dict[str, Any]] = []
     had_error = False
+    total = len(items)
 
-    for f in files:
+    for idx, (f, root) in enumerate(items, 1):
+        _emit_event(args.json_events, {
+            "type": "file_start",
+            "source_path": str(f),
+            "file": f.name,
+            "index": idx,
+            "total": total,
+        })
         try:
             report = process_file(
                 input_path=f,
-                target_root=target,
+                target_root=root,
                 output_dir=output_dir,
                 used_outputs=used_outputs,
                 converter=converter,
@@ -683,8 +753,10 @@ def main() -> None:
                 local_only=args.local_only or args.low_ram,
                 strict_verify=args.strict_verify,
                 low_ram=args.low_ram,
+                same_dir=args.same_dir,
             )
             reports.append(report)
+            _emit_event(args.json_events, {"type": "file_done", **report})
 
             if report["audit_status"] == "PASS":
                 audit_msg = "PASS"
@@ -696,18 +768,26 @@ def main() -> None:
             print(
                 f"[OK] {report['file']} -> {report['output']} | "
                 f"Tokens: {report['raw_tokens']} -> {report['final_tokens']} ({report['saved_pct']}% saved) | "
-                f"Audit: {audit_msg}"
+                f"Audit: {audit_msg}",
+                flush=True,
             )
         except Exception as e:
             had_error = True
-            print(f"[ERROR] {f.name}: {e}")
+            _emit_event(args.json_events, {
+                "type": "file_error",
+                "source_path": str(f),
+                "file": f.name,
+                "error": str(e),
+            })
+            print(f"[ERROR] {f.name}: {e}", flush=True)
 
     if args.report and reports:
-        output_dir.mkdir(parents=True, exist_ok=True)
-        report_path = output_dir / "conversion_report.json"
+        report_dir = Path(reports[0]["output"]).parent if args.same_dir else output_dir
+        report_dir.mkdir(parents=True, exist_ok=True)
+        report_path = report_dir / "conversion_report.json"
         with report_path.open("w", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(reports, indent=2))
-        print(f"Saved audit report to {report_path}")
+        print(f"Saved audit report to {report_path}", flush=True)
 
     if had_error:
         raise SystemExit(1)

@@ -52,7 +52,7 @@ npm start
 ```bash
 cd electron-app
 npm run test:parity   # Verify bundled assets, LF line endings, & UI layout
-npm run dist:win      # Build Windows NSIS installer (release/Tesamark Setup 1.1.0.exe)
+npm run dist:win      # Build Windows NSIS installer (release/Tesamark Setup 1.2.0.exe)
 ```
 
 ### 4. macOS (Build from Source)
@@ -67,13 +67,16 @@ chmod +x build_mac.sh
 ./build_mac.sh
 ```
 
-This sets up `.venv`, installs dependencies, runs parity checks, and outputs `Tesamark-1.1.0.dmg` (or `-arm64.dmg`) inside `electron-app/release/`.
+This sets up `.venv`, installs dependencies, runs parity checks, and outputs `Tesamark-1.2.0.dmg` (or `-arm64.dmg`) inside `electron-app/release/`.
 
 ## CLI Usage
 
 ```bash
 # Dual-Engine (requires GEMINI_API_KEY in environment or .env)
 python tesamark.py ./samples -o ./verified_md --strict-verify --report
+
+# Multi-file batch saved directly in each source file's origin folder
+python tesamark.py ./doc1.pdf ./sheet.xlsx ./img.png --low-ram --same-dir
 
 # Offline Docling
 python tesamark.py ./samples --local-only -o ./verified_md

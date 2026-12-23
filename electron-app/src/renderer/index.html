@@ -14,17 +14,20 @@
   <!-- 52px Header with 80px left & 144px right reserve on BOTH Mac & Windows -->
   <header class="app-header">
     <div class="header-left">
-      <span class="app-title">Tesamark</span>
+      <div class="app-brand">
+        <span class="app-title">Tesamark</span>
+        <span id="versionPill" class="version-pill">1.2.0</span>
+      </div>
       <div class="toolbar-pill glass" role="toolbar" aria-label="Document actions">
-        <button id="tbPickFile" class="btn-glass" title="Pick File">
+        <button id="tbPickFiles" class="btn-glass" title="Add Files">
           <i data-lucide="file-plus"></i>
-          <span>File…</span>
+          <span>Add Files…</span>
         </button>
-        <button id="tbPickFolder" class="btn-glass" title="Pick Folder">
+        <button id="tbPickFolder" class="btn-glass" title="Add Folder">
           <i data-lucide="folder-plus"></i>
           <span>Folder…</span>
         </button>
-        <button id="tbConvert" class="btn-glass" title="Convert to Markdown">
+        <button id="tbConvert" class="btn-glass" title="Convert All">
           <i data-lucide="play"></i>
           <span>Convert</span>
         </button>
@@ -43,15 +46,18 @@
             <span>More</span>
           </button>
           <div id="moreMenu" class="popover-menu glass" role="menu" aria-label="More commands">
-            <button class="menu-item" data-cmd="pick-file" role="menuitem">
-              <span>Pick File…</span><span class="shortcut" data-sc="O"></span>
+            <button class="menu-item" data-cmd="pick-files" role="menuitem">
+              <span>Add Files…</span><span class="shortcut" data-sc="O"></span>
             </button>
             <button class="menu-item" data-cmd="pick-folder" role="menuitem">
-              <span>Pick Folder…</span><span class="shortcut" data-sc="Shift+O"></span>
+              <span>Add Folder…</span><span class="shortcut" data-sc="Shift+O"></span>
+            </button>
+            <button class="menu-item" data-cmd="clear-queue" role="menuitem">
+              <span>Clear Queue</span>
             </button>
             <div class="menu-sep"></div>
             <button class="menu-item" data-cmd="convert" role="menuitem">
-              <span>Convert to Markdown</span><span class="shortcut" data-sc="Enter"></span>
+              <span>Convert All</span><span class="shortcut" data-sc="Enter"></span>
             </button>
             <button class="menu-item" data-cmd="reveal-output" role="menuitem">
               <span id="menuRevealLabel">Show in File Explorer</span><span class="shortcut" data-sc="Shift+R"></span>
@@ -97,7 +103,7 @@
         <div class="sidebar-section-title">Verification</div>
         <div style="display:flex; flex-direction:column; gap:10px; padding: 0 6px;">
           <div class="menu-anchor">
-            <button id="modelDropdownBtn" class="btn" style="width:100%; justify-content:space-between;" aria-haspopup="listbox" aria-expanded="false">
+            <button id="modelDropdownBtn" class="btn" style="width:100%; height:32px; justify-content:space-between;" aria-haspopup="listbox" aria-expanded="false">
               <span id="modelLabel">gemini-2.5-pro</span>
               <i data-lucide="chevron-down"></i>
             </button>
@@ -120,88 +126,166 @@
         </div>
       </div>
 
-      <div class="sidebar-meta" id="deviceMeta">
-        Keys stored in Credential Manager on this PC.
+      <div class="sidebar-footer">
+        <div class="key-card">
+          <div class="key-card-top">
+            <span>Gemini API Key</span>
+            <span id="keyStatusDot" class="status-dot"></span>
+          </div>
+          <div id="keyCardSub" class="key-card-sub">
+            Stored in Credential Manager on this PC.
+          </div>
+          <button id="sidebarKeyBtn" class="btn" style="width:100%;">
+            <i data-lucide="key-round"></i>
+            <span id="sidebarKeyBtnLabel">Configure Key…</span>
+          </button>
+        </div>
       </div>
     </aside>
 
-    <!-- Main Workspace (solid --bg) -->
+    <!-- Main Workspace -->
     <main class="main-content">
-      <section class="panel" aria-label="Files and credentials">
-        <div class="field-row">
-          <label class="field-label" for="inputPath">Input Source</label>
-          <input id="inputPath" class="text-input mono" type="text" placeholder="Choose an image, PDF, Office doc, or folder…" />
-          <div class="btn-row">
-            <button id="pickFileBtn" class="btn"><i data-lucide="file"></i>File…</button>
-            <button id="pickFolderBtn" class="btn"><i data-lucide="folder"></i>Folder…</button>
+      <!-- Drag & Drop Zone / Multi-File Queue -->
+      <section id="queuePanel" class="queue-panel" aria-label="Files queue">
+        <div id="dropEmpty" class="drop-empty">
+          <div class="drop-icon-circle">
+            <i data-lucide="upload"></i>
+          </div>
+          <div class="drop-title">Drop PDFs, Excel sheets, Docs, or Images here</div>
+          <div class="drop-subtitle">Convert single or multiple files at once into token-dense Markdown</div>
+          <div class="btn-row" style="margin-top:4px;">
+            <button id="pickFilesBtn" class="btn btn-primary" style="height:32px; font-size:12px;">
+              <i data-lucide="file-plus"></i>Add Files…
+            </button>
+            <button id="pickFolderBtn" class="btn" style="height:32px;">
+              <i data-lucide="folder-plus"></i>Add Folder…
+            </button>
           </div>
         </div>
 
-        <div class="field-row">
-          <label class="field-label" for="outputPath">Output Folder</label>
-          <input id="outputPath" class="text-input mono" type="text" />
-          <div class="btn-row">
-            <button id="pickOutputBtn" class="btn">Browse…</button>
-            <button id="revealOutputBtn" class="btn"><span id="revealBtnLabel">Show in File Explorer</span></button>
+        <div id="queueActive" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="queue-header">
+            <div class="queue-title">
+              <i data-lucide="files" style="color:var(--accent);"></i>
+              <span id="queueCountLabel">0 files queued</span>
+            </div>
+            <div class="btn-row">
+              <button id="addMoreFilesBtn" class="btn"><i data-lucide="plus"></i>Add Files</button>
+              <button id="addMoreFolderBtn" class="btn"><i data-lucide="folder-plus"></i>Add Folder</button>
+              <button id="clearQueueBtn" class="btn">Clear</button>
+            </div>
           </div>
-        </div>
-
-        <div class="field-row">
-          <label class="field-label" for="apiKeyInput">Gemini API Key</label>
-          <input id="apiKeyInput" class="text-input mono" type="password" placeholder="Stored securely on this device" />
-          <div class="btn-row">
-            <button id="toggleKeyBtn" class="btn">Show</button>
-            <button id="saveKeyBtn" class="btn">Save Key</button>
-            <button id="convertBtn" class="btn btn-primary"><i data-lucide="play"></i>Convert</button>
-          </div>
+          <div id="queueList" class="queue-list" role="list"></div>
         </div>
       </section>
 
-      <section class="panel output-panel" aria-label="Conversion output">
+      <!-- Export Destination & Convert Bar -->
+      <section class="export-bar" aria-label="Export destination">
+        <div class="export-dest">
+          <i data-lucide="folder-output"></i>
+          <span class="export-label">Export to:</span>
+          <span id="exportDestText" class="export-path">Same as origin folder (Auto)</span>
+        </div>
+        <div class="btn-row">
+          <button id="overrideOutputBtn" class="btn">Change…</button>
+          <button id="resetOutputBtn" class="btn hidden">Use Origin</button>
+          <button id="revealOutputBtn" class="btn"><span id="revealBtnLabel">Show in File Explorer</span></button>
+          <button id="convertBtn" class="btn btn-primary" disabled>
+            <i data-lucide="play"></i>
+            <span id="convertBtnLabel">Convert All</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Output & Reading Workspace -->
+      <section class="output-panel" aria-label="Conversion output">
         <div class="output-toolbar">
           <div class="tab-group" role="tablist">
-            <button class="tab-btn active" data-tab="log" role="tab" aria-selected="true">Conversion Log</button>
-            <button class="tab-btn" data-tab="preview" role="tab" aria-selected="false">Markdown Preview</button>
+            <button class="tab-btn active" data-tab="preview" role="tab" aria-selected="true">Markdown Preview</button>
+            <button class="tab-btn" data-tab="log" role="tab" aria-selected="false">Conversion Log</button>
           </div>
           <div class="status-bar">
             <span id="statusDot" class="status-dot"></span>
             <span id="statusText">Ready.</span>
-            <button id="copyMdBtn" class="btn" style="height:28px; font-size:12px;">
+            <button id="copyMdBtn" class="btn" style="height:28px;">
               <i data-lucide="copy"></i><span>Copy</span>
             </button>
           </div>
         </div>
 
-        <div id="logPane" class="reading-pane mono-pane" tabindex="0">Ready to convert images, PDFs, Office docs, and CSVs.</div>
-        <div id="previewPane" class="reading-pane hidden" tabindex="0"></div>
+        <div id="previewPane" class="reading-pane" tabindex="0">Add or drop files above to preview converted Markdown here.</div>
+        <div id="logPane" class="reading-pane mono-pane hidden" tabindex="0">Ready to convert images, PDFs, Excel workbooks, Office docs, and CSVs.</div>
       </section>
     </main>
   </div>
 
-  <!-- Settings > General Sheet (.glass) -->
+  <!-- Drag & Drop Glass Overlay -->
+  <div id="dropOverlay" class="drop-overlay glass" aria-hidden="true">
+    <i data-lucide="file-down"></i>
+    <div class="drop-overlay-title">Drop files or folders to add to queue</div>
+  </div>
+
+  <!-- Settings: General Sheet (.glass) -->
   <div id="settingsBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="sheet glass">
       <div id="settingsTitle" class="sheet-title">Settings: General</div>
 
-      <button id="reduceTransSwitch" class="switch-btn" role="switch" aria-checked="false">
-        <span class="switch-track"><span class="switch-thumb"></span></span>
-        <span>Reduce transparency</span>
-      </button>
-
-      <div class="sheet-note" id="exportNote">
-        Exporting settings creates a single portable file that works on both Mac and Windows.
-        API keys are excluded for security and remain stored only on this device.
+      <!-- Output Destination Setting -->
+      <div class="sheet-section">
+        <div class="sheet-section-label">Default Export Folder</div>
+        <div class="segmented" role="radiogroup" aria-label="Default export mode">
+          <button id="optOriginBtn" class="seg-btn active" type="button">Origin / Import Folder</button>
+          <button id="optPermBtn" class="seg-btn" type="button">Permanent Output Folder</button>
+        </div>
+        <div id="permFolderRow" class="btn-row" style="margin-top:4px;">
+          <input id="permOutputInput" class="text-input mono" type="text" readonly />
+          <button id="pickPermOutputBtn" class="btn" type="button">Browse…</button>
+        </div>
+        <div class="sheet-note">
+          When set to Origin, files save alongside their source. Missing folders fall back to Downloads.
+        </div>
       </div>
 
-      <div class="btn-row">
-        <button id="exportSettingsBtn" class="btn"><i data-lucide="download"></i>Export Settings…</button>
-        <button id="importSettingsBtn" class="btn"><i data-lucide="upload"></i>Import Settings…</button>
+      <!-- API Key Setting -->
+      <div class="sheet-section">
+        <div class="sheet-section-label">Gemini API Key (Dual-Engine AI)</div>
+        <div class="btn-row">
+          <input id="apiKeyInput" class="text-input mono" type="password" placeholder="Paste your GEMINI_API_KEY…" />
+          <button id="toggleKeyBtn" class="btn" type="button">Show</button>
+          <button id="saveKeyBtn" class="btn" type="button">Save Key</button>
+        </div>
+      </div>
+
+      <!-- Python Backend & Accessibility -->
+      <div class="sheet-section">
+        <div class="sheet-section-label">Environment &amp; Accessibility</div>
+        <div class="btn-row">
+          <input id="pythonPathInput" class="text-input mono" type="text" placeholder="Auto-detected Python (.venv)" readonly />
+          <button id="pickPythonBtn" class="btn" type="button">Browse…</button>
+          <button id="clearPythonBtn" class="btn" type="button">Auto</button>
+        </div>
+        <button id="reduceTransSwitch" class="switch-btn" role="switch" aria-checked="false" type="button">
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span>Reduce transparency</span>
+        </button>
+      </div>
+
+      <!-- Export / Import Settings -->
+      <div class="sheet-section">
+        <div class="sheet-note" id="exportNote">
+          Exporting settings creates a single portable file that works on both Mac and Windows.
+          API keys are excluded for security and remain stored only on this device.
+        </div>
+        <div class="btn-row">
+          <button id="exportSettingsBtn" class="btn" type="button"><i data-lucide="download"></i>Export Settings…</button>
+          <button id="importSettingsBtn" class="btn" type="button"><i data-lucide="upload"></i>Import Settings…</button>
+        </div>
       </div>
 
       <!-- Dialog button order: Cancel, then primary at the right -->
       <div class="sheet-footer">
-        <button id="settingsCancelBtn" class="btn">Cancel</button>
-        <button id="settingsDoneBtn" class="btn btn-primary">Done</button>
+        <button id="settingsCancelBtn" class="btn" type="button">Cancel</button>
+        <button id="settingsDoneBtn" class="btn btn-primary" type="button">Done</button>
       </div>
     </div>
   </div>

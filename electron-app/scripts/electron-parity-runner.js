@@ -10,19 +10,27 @@ const path = require("path");
 const outDir = path.resolve(__dirname, "..", "test-screenshots");
 fs.mkdirSync(outDir, { recursive: true });
 
+app.on("window-all-closed", () => {
+  // Keep runner alive across Light/Dark and 100%/200% test windows
+});
+
 app.whenReady().then(async () => {
   try {
     ipcMain.handle("get-init", () => ({
+      version: "1.2.0",
       settings: {
+        outputMode: "origin",
         outputDir: path.join(app.getPath("downloads"), "Tesamark"),
         mode: "dual",
         model: "gemini-2.5-pro",
         strictVerify: true,
         saveReport: true,
         reduceTransparency: false,
+        pythonPath: "",
       },
       hasApiKey: false,
       apiKey: "",
+      detectedPython: "Auto-detected",
       platform: {
         isMac: process.platform === "darwin",
         shortcutKey: process.platform === "darwin" ? "Cmd" : "Ctrl",
