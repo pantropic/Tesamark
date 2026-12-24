@@ -1,3 +1,5 @@
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/banner-day.svg"><img src="assets/banner.svg" width="100%" alt="Tesamark: documents to verified Markdown"></picture>
+
 # Tesamark
 
 **Cut LLM token usage without losing a single number or detail.**
